@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import LumeCore
 
 extension AppearanceMode {
@@ -7,112 +8,441 @@ extension AppearanceMode {
     }
 }
 
-extension Palette {
-    var accent: Color {
-        switch self {
-        case .system: .accentColor
-        case .graphite: Color(nsColor: .secondaryLabelColor)
-        case .ocean: Color(nsColor: .systemBlue)
-        case .forest: Color(nsColor: .systemGreen)
-        case .amber: Color(nsColor: .systemOrange)
+extension ThemeColor {
+    var swiftUIColor: Color {
+        Color(red: red, green: green, blue: blue)
+    }
+
+    init(color: Color) {
+        let nsColor = NSColor(color).usingColorSpace(.sRGB) ?? NSColor(color)
+        var r: CGFloat = 0
+        var g: CGFloat = 0
+        var b: CGFloat = 0
+        var a: CGFloat = 0
+        nsColor.getRed(&r, green: &g, blue: &b, alpha: &a)
+        self.init(red: Double(r), green: Double(g), blue: Double(b))
+    }
+}
+
+extension Appearance {
+    func resolvedIsDark(for systemScheme: ColorScheme) -> Bool {
+        switch mode {
+        case .system: systemScheme == .dark
+        case .light: false
+        case .dark: true
         }
     }
-    var selection: Color {
-        self == .system ? Color(nsColor: .selectedContentBackgroundColor).opacity(0.24) : accent.opacity(0.23)
+
+    func accentColor(for systemScheme: ColorScheme) -> Color {
+        let dark = resolvedIsDark(for: systemScheme)
+        if usesSystemAccent(isDark: dark) {
+            return .accentColor
+        }
+        return colors(isDark: dark).accent.swiftUIColor
+    }
+
+    func selectionColor(for systemScheme: ColorScheme) -> Color {
+        let dark = resolvedIsDark(for: systemScheme)
+        if usesSystemAccent(isDark: dark) {
+            return Color(nsColor: .selectedContentBackgroundColor).opacity(0.24)
+        }
+        return colors(isDark: dark).accent.swiftUIColor.opacity(0.23)
+    }
+
+    func backgroundColor(for systemScheme: ColorScheme) -> Color? {
+        let dark = resolvedIsDark(for: systemScheme)
+        guard !usesSystemBackground(isDark: dark) else { return nil }
+        return colors(isDark: dark).background.swiftUIColor
+    }
+
+    func resolvedBackgroundColor(for systemScheme: ColorScheme) -> Color {
+        backgroundColor(for: systemScheme) ?? Color(nsColor: .windowBackgroundColor)
+    }
+
+    func foregroundColor(for systemScheme: ColorScheme) -> Color? {
+        let dark = resolvedIsDark(for: systemScheme)
+        guard !usesSystemForeground(isDark: dark) else { return nil }
+        return colors(isDark: dark).foreground.swiftUIColor
+    }
+}
+
+private struct ThemeModifier: ViewModifier {
+    let appearance: Appearance
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        let accent = appearance.accentColor(for: colorScheme)
+        let foreground = appearance.foregroundColor(for: colorScheme)
+        content
+            .preferredColorScheme(appearance.mode.scheme)
+            .tint(accent)
+            .foregroundStyle(foreground ?? .primary)
     }
 }
 
 extension View {
     func theme(_ appearance: Appearance) -> some View {
-        preferredColorScheme(appearance.mode.scheme).tint(appearance.palette.accent)
+        modifier(ThemeModifier(appearance: appearance))
     }
 }
 
-struct AppearanceView: View {
-    @Bindable var appearance: Appearance
-    @ViewState private var sample = 0.6
+private enum SettingsCategory: String, CaseIterable, Identifiable {
+    case appearance = "外観"
+    var id: String { rawValue }
+    var icon: String { "sun.max" }
+}
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Text("外観モード").font(.headline)
-            HStack(spacing: 14) {
-                ForEach(AppearanceMode.allCases, id: \.self) { mode in
-                    Button { appearance.mode = mode } label: {
-                        VStack {
-                            Miniature(mode: mode, palette: appearance.palette)
-                                .overlay { outline(appearance.mode == mode) }
-                            Text(mode.rawValue)
-                        }
-                    }.buttonStyle(.plain).accessibilityAddTraits(appearance.mode == mode ? .isSelected : [])
-                }
-            }
-            Divider()
-            Text("カラーセット").font(.headline)
-            HStack {
-                ForEach(Palette.allCases, id: \.self) { palette in
-                    Button { appearance.palette = palette } label: {
-                        VStack(spacing: 8) {
-                            Circle()
-                                .fill(palette == .system
-                                      ? AnyShapeStyle(AngularGradient(colors: [.red, .orange, .yellow, .green, .blue, .purple, .red], center: .center))
-                                      : AnyShapeStyle(palette.accent))
-                                .frame(width: 38, height: 38)
-                                .overlay {
-                                    if appearance.palette == palette {
-                                        Image(systemName: "checkmark").bold().foregroundStyle(.white).shadow(radius: 2)
-                                    }
-                                }
-                            Text(palette.rawValue)
-                        }.frame(maxWidth: .infinity)
-                    }.buttonStyle(.plain).accessibilityAddTraits(appearance.palette == palette ? .isSelected : [])
-                }
-            }
-            Divider()
-            Text("プレビュー").font(.headline)
-            HStack(spacing: 20) {
-                Label("フォルダ", systemImage: "folder").padding(9)
-                    .background(appearance.palette.selection, in: .rect(cornerRadius: 7))
-                Slider(value: $sample).accessibilityLabel("スライダーの見本")
-                Text("選択").padding(.horizontal, 18).padding(.vertical, 6)
-                    .foregroundStyle(.white).background(appearance.palette.accent, in: Capsule())
-            }.padding(14).background(.background, in: .rect(cornerRadius: 12))
-            HStack {
-                Spacer()
-                Button("標準に戻す") { appearance.reset() }
-            }
-        }.padding(24).frame(width: 540).navigationTitle("外観")
+struct SettingsView: View {
+    @Bindable var appearance: Appearance
+    let onClose: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @ViewState private var search = ""
+    @ViewState private var category: SettingsCategory = .appearance
+
+    private var filteredCategories: [SettingsCategory] {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return SettingsCategory.allCases }
+        return SettingsCategory.allCases.filter { $0.rawValue.localizedCaseInsensitiveContains(query) }
     }
 
-    @ViewBuilder func outline(_ selected: Bool) -> some View {
-        if selected {
-            RoundedRectangle(cornerRadius: 10).stroke(appearance.palette.accent, lineWidth: 3)
-                .overlay(alignment: .bottomTrailing) {
-                    Image(systemName: "checkmark.circle.fill").font(.title2)
-                        .foregroundStyle(.white, appearance.palette.accent).padding(6)
+    var body: some View {
+        let isDark = appearance.resolvedIsDark(for: colorScheme)
+        let activeColors = appearance.colors(isDark: isDark)
+        let bg = appearance.resolvedBackgroundColor(for: colorScheme)
+        let accent = appearance.accentColor(for: colorScheme)
+        let selection = appearance.selectionColor(for: colorScheme)
+
+        HStack(spacing: 0) {
+            sidebar(selection: selection)
+                .frame(width: 224)
+                .background(bg.opacity(0.96))
+            Divider()
+            detail(isDark: isDark, activeColors: activeColors, accent: accent, bg: bg)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(bg)
+        }
+        .onExitCommand { onClose() }
+    }
+
+    private func sidebar(selection: Color) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Button(action: onClose) {
+                Label("アプリに戻る", systemImage: "arrow.left")
+                    .font(.body)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 6)
+                    .padding(.horizontal, 8)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("アプリに戻る（Esc）")
+
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                    .font(.callout)
+                TextField("検索", text: $search)
+                    .textFieldStyle(.plain)
+                    .font(.callout)
+                if !search.isEmpty {
+                    Button {
+                        search = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
                 }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 8))
+
+            Text("アプリ")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 8)
+                .padding(.top, 4)
+
+            VStack(spacing: 2) {
+                ForEach(filteredCategories) { item in
+                    Button {
+                        category = item
+                    } label: {
+                        Label(item.rawValue, systemImage: item.icon)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 7)
+                            .background(category == item ? selection : .clear, in: .rect(cornerRadius: 7))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            Spacer()
+        }
+        .padding(12)
+    }
+
+    private func detail(isDark: Bool, activeColors: ThemeColors, accent: Color, bg: Color) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("外観")
+                        .font(.title2.bold())
+                    Text("アプリの色と外観を選択できます")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("表示スタイル")
+                        .font(.subheadline.weight(.medium))
+
+                    VStack(spacing: 0) {
+                        settingRow(
+                            title: "カラーモード",
+                            subtitle: "ライトまたはダークの配色を使用するか、システム設定を使用します"
+                        ) {
+                            HStack(spacing: 10) {
+                                ForEach(AppearanceMode.allCases, id: \.self) { mode in
+                                    Button {
+                                        appearance.mode = mode
+                                    } label: {
+                                        Miniature(mode: mode, accent: accent, selection: appearance.selectionColor(for: colorScheme))
+                                            .overlay {
+                                                if appearance.mode == mode {
+                                                    RoundedRectangle(cornerRadius: 8)
+                                                        .strokeBorder(accent, lineWidth: 2)
+                                                }
+                                            }
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel(mode.rawValue)
+                                    .accessibilityAddTraits(appearance.mode == mode ? .isSelected : [])
+                                }
+                            }
+                        }
+
+                        Divider().padding(.horizontal, 16)
+
+                        settingRow(
+                            title: "テーマ",
+                            subtitle: "プリセットを選択してから、色を調整します"
+                        ) {
+                            HStack(spacing: 8) {
+                                if appearance.isCustom {
+                                    Text("カスタム")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Menu {
+                                    ForEach(AppearanceTheme.allCases) { theme in
+                                        Button {
+                                            appearance.selectTheme(theme)
+                                        } label: {
+                                            HStack {
+                                                Text(theme.rawValue)
+                                                if appearance.theme == theme && !appearance.isCustom {
+                                                    Image(systemName: "checkmark")
+                                                }
+                                            }
+                                        }
+                                    }
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Circle()
+                                            .fill(appearance.theme == .system
+                                                  ? AnyShapeStyle(AngularGradient(colors: [.red, .orange, .yellow, .green, .blue, .purple, .red], center: .center))
+                                                  : AnyShapeStyle(appearance.theme.colors(isDark: isDark).accent.swiftUIColor))
+                                            .frame(width: 12, height: 12)
+                                        Text(appearance.theme.rawValue)
+                                        Image(systemName: "chevron.up.chevron.down")
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(.quaternary.opacity(0.45), in: .rect(cornerRadius: 7))
+                                }
+                                .menuStyle(.borderlessButton)
+                                .fixedSize()
+                            }
+                        }
+
+                        Divider().padding(.horizontal, 16)
+
+                        settingRow(
+                            title: "アクセント",
+                            subtitle: "ハイライトと選択中のコントロールの色を設定します"
+                        ) {
+                            HexColorControl(
+                                rgb: activeColors.accent,
+                                onChange: { appearance.setAccent($0, isDark: isDark) }
+                            )
+                        }
+
+                        Divider().padding(.horizontal, 16)
+
+                        settingRow(
+                            title: "背景",
+                            subtitle: "アプリのコンテンツの背景色を設定します"
+                        ) {
+                            HexColorControl(
+                                rgb: activeColors.background,
+                                onChange: { appearance.setBackground($0, isDark: isDark) }
+                            )
+                        }
+
+                        Divider().padding(.horizontal, 16)
+
+                        settingRow(
+                            title: "前景",
+                            subtitle: "メインの文字色を選択します"
+                        ) {
+                            HexColorControl(
+                                rgb: activeColors.foreground,
+                                onChange: { appearance.setForeground($0, isDark: isDark) }
+                            )
+                        }
+                    }
+                    .background(cardBackground(isDark: isDark, base: bg), in: .rect(cornerRadius: 12))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 12)
+                            .strokeBorder(.separator.opacity(0.5), lineWidth: 1)
+                    }
+                }
+
+                HStack {
+                    Spacer()
+                    Button("デフォルトにリセット") {
+                        appearance.reset()
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .font(.callout)
+                }
+            }
+            .frame(maxWidth: 640, alignment: .leading)
+            .padding(.horizontal, 40)
+            .padding(.vertical, 32)
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    private func cardBackground(isDark: Bool, base: Color) -> Color {
+        isDark ? Color.white.opacity(0.04) : Color.white.opacity(0.6)
+    }
+
+    private func settingRow<Control: View>(
+        title: String,
+        subtitle: String,
+        @ViewBuilder control: () -> Control
+    ) -> some View {
+        HStack(alignment: .center, spacing: 16) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.body.weight(.medium))
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 16)
+            control()
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+    }
+}
+
+private struct HexColorControl: View {
+    let rgb: ThemeColor
+    let onChange: (ThemeColor) -> Void
+
+    @ViewState private var hexText: String
+    @FocusState private var focused: Bool
+
+    init(rgb: ThemeColor, onChange: @escaping (ThemeColor) -> Void) {
+        self.rgb = rgb
+        self.onChange = onChange
+        self._hexText = ViewState(initialValue: rgb.hex)
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ColorPicker("", selection: Binding(
+                get: { rgb.swiftUIColor },
+                set: { newColor in
+                    let converted = ThemeColor(color: newColor)
+                    hexText = converted.hex
+                    onChange(converted)
+                }
+            ), supportsOpacity: false)
+            .labelsHidden()
+            .frame(width: 24, height: 24)
+
+            TextField("#000000", text: $hexText)
+                .textFieldStyle(.plain)
+                .font(.system(.callout, design: .monospaced))
+                .frame(width: 72)
+                .focused($focused)
+                .onSubmit { commitHex() }
+                .onChange(of: focused) { _, isFocused in
+                    if !isFocused { commitHex() }
+                }
+                .onChange(of: rgb) { _, newValue in
+                    if !focused { hexText = newValue.hex }
+                }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(.quaternary.opacity(0.45), in: .rect(cornerRadius: 8))
+        .overlay {
+            RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(.separator.opacity(0.4), lineWidth: 1)
+        }
+    }
+
+    private func commitHex() {
+        if let parsed = ThemeColor(hex: hexText) {
+            hexText = parsed.hex
+            onChange(parsed)
+        } else {
+            hexText = rgb.hex
         }
     }
 }
 
 private struct Miniature: View {
     let mode: AppearanceMode
-    let palette: Palette
+    let accent: Color
+    let selection: Color
+
     var body: some View {
         HStack(spacing: 0) {
             if mode != .dark { example.environment(\.colorScheme, .light) }
             if mode != .light { example.environment(\.colorScheme, .dark) }
-        }.frame(height: 84).clipShape(.rect(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(.quaternary))
+        }
+        .frame(width: 72, height: 48)
+        .clipShape(.rect(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.quaternary))
     }
-    var example: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 3) {
-                ForEach(0..<3) { _ in Circle().fill(.secondary).frame(width: 5, height: 5) }
+
+    private var example: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 2) {
+                ForEach(0..<3, id: \.self) { _ in
+                    Circle().fill(.secondary.opacity(0.6)).frame(width: 3.5, height: 3.5)
+                }
             }
-            RoundedRectangle(cornerRadius: 4).fill(palette.selection).frame(height: 16)
-            Capsule().fill(.quaternary).frame(height: 5)
-            Capsule().fill(.quaternary).frame(height: 5).padding(.trailing, 15)
-        }.padding(10).frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(nsColor: .windowBackgroundColor))
+            RoundedRectangle(cornerRadius: 2.5).fill(selection).frame(height: 10)
+            Capsule().fill(accent.opacity(0.85)).frame(height: 3.5)
+            Capsule().fill(.quaternary).frame(height: 3.5).padding(.trailing, 8)
+        }
+        .padding(6)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(nsColor: .windowBackgroundColor))
     }
 }

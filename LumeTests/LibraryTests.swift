@@ -32,6 +32,37 @@ import Testing
     #expect(FileManager.default.fileExists(atPath: urls[2].path))
 }
 
+@Test func moveGroupsAndDeselectTile() throws {
+    let dir = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let a = dir.appendingPathComponent("a", isDirectory: true)
+    let b = dir.appendingPathComponent("b", isDirectory: true)
+    try FileManager.default.createDirectory(at: a, withIntermediateDirectories: false)
+    try FileManager.default.createDirectory(at: b, withIntermediateDirectories: false)
+    let photoURL = a.appendingPathComponent("1.jpg")
+    try Data().write(to: photoURL)
+
+    var library = Library()
+    let ga = PhotoGroup(folder: a)
+    let gb = PhotoGroup(folder: b)
+    let gl = PhotoGroup(folder: nil)
+    let ia = library.prepare(ga)
+    library.append([Photo(photoURL)], to: ia)
+    _ = library.prepare(gb)
+    _ = library.prepare(gl)
+    #expect(library.groups.map(\.id) == [ga.id, gb.id, gl.id])
+
+    library.moveGroup(gl.id, to: 0)
+    #expect(library.groups.map(\.id) == [gl.id, ga.id, gb.id])
+    library.moveGroup(ga.id, to: 2)
+    #expect(library.groups.map(\.id) == [gl.id, gb.id, ga.id])
+
+    library.selectTile(Photo(photoURL))
+    #expect(library.selected != nil)
+    library.selectTile(nil)
+    #expect(library.selected == nil)
+}
+
 @Test func viewport() {
     var viewport = Viewport()
     let view = CGSize(width: 1600, height: 1200), image = CGSize(width: 6000, height: 4000)
@@ -48,11 +79,26 @@ import Testing
     defer { defaults.removePersistentDomain(forName: suite) }
     let appearance = Appearance(defaults)
     appearance.mode = .dark
-    appearance.palette = .forest
+    appearance.selectTheme(.forest)
+    let customBg = try #require(ThemeColor(hex: "#112233"))
+    let customFg = try #require(ThemeColor(hex: "AABBCC"))
+    appearance.setBackground(customBg, isDark: true)
+    appearance.setForeground(customFg, isDark: false)
+
     let restored = Appearance(defaults)
-    #expect(restored.mode == .dark && restored.palette == .forest)
+    #expect(restored.mode == .dark && restored.theme == .forest)
+    #expect(restored.isCustom)
+    #expect(restored.colors(isDark: true).background == customBg)
+    #expect(restored.colors(isDark: false).foreground == customFg)
+    #expect(restored.colors(isDark: true).background.hex == "#112233")
+    #expect(ThemeColor(hex: "invalid") == nil)
+
+    restored.selectTheme(.paper)
+    #expect(!restored.isCustom && restored.theme == .paper)
+
     restored.reset()
-    #expect(Appearance(defaults).mode == .system && Appearance(defaults).palette == .system)
+    let afterReset = Appearance(defaults)
+    #expect(afterReset.mode == .system && afterReset.theme == .system && !afterReset.isCustom)
 }
 
 @Test func placement() {

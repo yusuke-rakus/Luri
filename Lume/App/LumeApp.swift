@@ -24,6 +24,9 @@ struct LumeApp: App {
         }
         .defaultSize(width: 1280, height: 800)
         .commands {
+            CommandGroup(replacing: .appSettings) {
+                Button("設定…") { editor.showSettings.toggle() }.keyboardShortcut(",")
+            }
             CommandGroup(replacing: .newItem) {
                 Button("開く…") { editor.open() }.keyboardShortcut("o")
             }
@@ -62,9 +65,6 @@ struct LumeApp: App {
                     Button("縮小") { editor.step(0.8) }.keyboardShortcut("-")
                 }
             }
-        }
-        Settings {
-            AppearanceView(appearance: appearance).theme(appearance)
         }
     }
 }

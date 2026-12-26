@@ -5,6 +5,7 @@ struct LayerList: View {
     let editor: Editor
     let store: EditorStore
     @Environment(Appearance.self) private var appearance
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         VStack(spacing: 2) {
@@ -43,10 +44,10 @@ struct LayerList: View {
             .accessibilityLabel("\(title) の操作")
         }
         .padding(.horizontal, 8).frame(height: 29)
-        .background(selected ? appearance.palette.selection : .clear, in: .rect(cornerRadius: 6))
+        .background(selected ? appearance.selectionColor(for: colorScheme) : .clear, in: .rect(cornerRadius: 6))
         .overlay {
             if editor.chat?.highlighted == layer.id {
-                RoundedRectangle(cornerRadius: 6).stroke(appearance.palette.accent, lineWidth: 1.5)
+                RoundedRectangle(cornerRadius: 6).stroke(appearance.accentColor(for: colorScheme), lineWidth: 1.5)
                     .allowsHitTesting(false)
             }
         }

@@ -4,6 +4,7 @@ import LumeCore
 struct EditorView: View {
     @Bindable var editor: Editor
     @Environment(Appearance.self) private var appearance
+    @Environment(\.colorScheme) private var colorScheme
     @ViewState private var dropTitle: String?
 
     @ViewState private var panelHeight: CGFloat = 245
@@ -11,7 +12,15 @@ struct EditorView: View {
     @ViewState private var dragStart: CGFloat?
 
     var body: some View {
-        NavigationSplitView(columnVisibility: $editor.sidebar) {
+        Group {
+            if editor.showSettings {
+                SettingsView(appearance: appearance) {
+                    editor.showSettings = false
+                }
+                .navigationTitle("設定")
+                .navigationSubtitle("")
+            } else {
+                NavigationSplitView(columnVisibility: $editor.sidebar) {
             LibraryView(editor: editor, dropTitle: dropTitle)
                 .navigationSplitViewColumnWidth(min: 190, ideal: 220, max: 380)
         } detail: {
@@ -85,10 +94,6 @@ struct EditorView: View {
                 } else {
                     if editor.store != nil {
                         ToolbarItemGroup(placement: .primaryAction) {
-                            Button("トリミング", systemImage: "crop", action: editor.beginCrop)
-                                .disabled(!editor.canCrop).help("トリミング（R）")
-                            comparisonButton(.before, "photo")
-                            comparisonButton(.split, "rectangle.split.2x1")
                             Button("書き出し", action: editor.exportJPEG).disabled(!editor.canExport)
                                 .help("JPEG に書き出し（⇧⌘E）")
                         }
@@ -110,7 +115,7 @@ struct EditorView: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { editor.resize($0) }
         .overlay {
             if dropTitle != nil {
-                RoundedRectangle(cornerRadius: 16).strokeBorder(appearance.palette.accent, lineWidth: 3)
+                RoundedRectangle(cornerRadius: 16).strokeBorder(appearance.accentColor(for: colorScheme), lineWidth: 3)
                     .allowsHitTesting(false)
             }
         }
@@ -122,12 +127,20 @@ struct EditorView: View {
                 else if files.contains(where: PhotoFiles.accepts) { dropTitle = "写真を追加" }
             } else if session.phase != .active { dropTitle = nil }
         }
+            }
+        }
     }
 
-    private func comparisonButton(_ mode: ComparisonState.Mode, _ symbol: String) -> some View {
-        Toggle(isOn: Binding(get: { editor.comparison.mode == mode }, set: { _ in editor.comparison.toggle(mode) })) {
-            Label(mode.rawValue, systemImage: symbol)
-        }.toggleStyle(.button).disabled(editor.crop != nil).help(mode.rawValue)
+    private func comparisonButton(_ mode: ComparisonState.Mode, _ symbol: String, help: String) -> some View {
+        let active = editor.comparison.mode == mode
+        let accent = appearance.accentColor(for: colorScheme)
+        return Toggle(isOn: Binding(get: { active }, set: { _ in editor.comparison.toggle(mode) })) {
+            Label(mode.rawValue, systemImage: symbol).labelStyle(.iconOnly)
+        }
+        .toggleStyle(.button)
+        .tint(active ? accent : nil)
+        .foregroundStyle(active ? accent : .primary)
+        .help(help)
     }
 
     private var canvas: some View {
@@ -162,6 +175,7 @@ struct EditorView: View {
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
             if editor.crop == nil, let size = editor.displaySize {
                 HStack(spacing: 10) {
+                    Spacer(minLength: 0)
                     if editor.loading { ProgressView().controlSize(.small) }
                     Button("縮小", systemImage: "minus") { editor.step(0.8) }.labelStyle(.iconOnly).help("縮小")
                     Button("全体表示", action: editor.fit).help("全体表示（⌘0）")
@@ -178,7 +192,15 @@ struct EditorView: View {
                             }
                         }.accessibilityLabel("AI に相談").help("AI に相談")
                     }
-                }.buttonStyle(.borderless).padding(.vertical, 10)
+                    Spacer(minLength: 0)
+                    if editor.store != nil {
+                        HStack(spacing: 6) {
+                            comparisonButton(.before, editor.comparison.mode == .before ? "eye.slash" : "eye",
+                                             help: editor.comparison.mode == .before ? "設定を有効化" : "設定を無効化")
+                            comparisonButton(.split, "rectangle.split.2x1", help: ComparisonState.Mode.split.rawValue)
+                        }
+                    }
+                }.buttonStyle(.borderless).padding(.horizontal, 14).padding(.vertical, 10)
                 if editor.showAssistant, let chat = editor.chat, let store = editor.store {
                     let limit = max(155, availableHeight - 160)
                     let height = min(panelHeight, limit)
@@ -195,5 +217,10 @@ struct EditorView: View {
                 }
             }
         }.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { availableHeight = $0 }
+        .background {
+            if let bg = appearance.backgroundColor(for: colorScheme) {
+                bg
+            }
+        }
     }
 }

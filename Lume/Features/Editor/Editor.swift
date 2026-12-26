@@ -8,6 +8,7 @@ final class Editor {
     let saves: SaveQueue
     let assistant: any AssistantClient
     var showAssistant = false
+    var showSettings = false
     var disclosed = false
     private var conversations: [FileID: Conversation] = [:]
     private var statsKey: (FileID, Int)?
@@ -503,7 +504,9 @@ final class Editor {
             for (i, group) in library.groups.enumerated()
             where rows[current] == .group(group.id) || group.photos.contains(where: { rows[current] == .photo($0.id) }) {
                 cursor = .group(group.id)
-                library.groups[i].expanded = direction == .rightArrow
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    library.groups[i].expanded = direction == .rightArrow
+                }
                 return
             }
         }
@@ -511,6 +514,11 @@ final class Editor {
         if case let .photo(id) = rows[next],
            let photo = library.groups.lazy.flatMap(\.photos).first(where: { $0.id == id }) { select(photo) }
         else { cursor = rows[next] }
+    }
+
+    func moveGroup(_ id: GroupID, to target: GroupID) {
+        guard id != target, let to = library.index(of: target) else { return }
+        library.moveGroup(id, to: to)
     }
 
     func resize(_ width: CGFloat) {

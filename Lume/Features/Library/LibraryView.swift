@@ -5,7 +5,9 @@ struct LibraryView: View {
     @Bindable var editor: Editor
     let dropTitle: String?
     @Environment(Appearance.self) private var appearance
+    @Environment(\.colorScheme) private var colorScheme
     @FocusState private var focused: Bool
+    @ViewState private var dropTargetGroup: GroupID?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -46,13 +48,26 @@ struct LibraryView: View {
                 }
             }
             if let dropTitle {
-                Label(dropTitle, systemImage: "plus.circle").foregroundStyle(appearance.palette.accent)
-                    .frame(maxWidth: .infinity).padding(12).background(appearance.palette.selection, in: .rect(cornerRadius: 9))
+                Label(dropTitle, systemImage: "plus.circle").foregroundStyle(appearance.accentColor(for: colorScheme))
+                    .frame(maxWidth: .infinity).padding(12).background(appearance.selectionColor(for: colorScheme), in: .rect(cornerRadius: 9))
                     .padding(10)
             }
             Divider()
-            SettingsLink { Label("設定", systemImage: "gearshape").frame(maxWidth: .infinity, alignment: .leading) }
-                .buttonStyle(.plain).padding(16).help("設定（⌘,）")
+            Button {
+                editor.showSettings = true
+            } label: {
+                Label("設定", systemImage: "gearshape")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(16)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("設定（⌘,）")
+        }
+        .background {
+            if let bg = appearance.backgroundColor(for: colorScheme) {
+                bg
+            }
         }
     }
 
@@ -63,11 +78,16 @@ struct LibraryView: View {
                 Button {
                     guard let i = editor.library.index(of: group.id) else { return }
                     editor.cursor = .group(group.id)
-                    editor.library.groups[i].expanded.toggle()
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        editor.library.groups[i].expanded.toggle()
+                    }
                     focused = true
                 } label: {
-                    Image(systemName: group.expanded ? "chevron.down" : "chevron.right")
-                        .font(.caption.bold()).frame(width: 14, height: 18).contentShape(Rectangle())
+                    Image(systemName: "chevron.right")
+                        .font(.caption.bold())
+                        .rotationEffect(.degrees(group.expanded ? 90 : 0))
+                        .frame(width: 14, height: 18)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(group.expanded ? "フォルダを閉じる" : "フォルダを展開")
@@ -75,7 +95,7 @@ struct LibraryView: View {
                     editor.showGrid(group.id)
                 } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: group.folder == nil ? "photo.stack" : "folder")
+                        Image(systemName: group.folder == nil ? "photo.stack" : (group.expanded ? "folder.fill" : "folder"))
                         Text(group.name).lineLimit(1).truncationMode(.middle)
                         Spacer()
                         Text("\(group.photos.count)").monospacedDigit().foregroundStyle(.secondary).font(.caption)
@@ -106,8 +126,25 @@ struct LibraryView: View {
                 Text("\(count) 枚を開けません").foregroundStyle(.secondary).font(.caption)
             }
         }.padding(8)
-            .background(editor.gridID == group.id || editor.highlight == group.id || (focused && editor.cursor == .group(group.id)) ? appearance.palette.selection : .clear,
+            .background(editor.gridID == group.id || editor.highlight == group.id || (focused && editor.cursor == .group(group.id)) ? appearance.selectionColor(for: colorScheme) : .clear,
                         in: .rect(cornerRadius: 8))
+            .overlay {
+                if dropTargetGroup == group.id {
+                    RoundedRectangle(cornerRadius: 8).stroke(appearance.accentColor(for: colorScheme), lineWidth: 1.5)
+                        .allowsHitTesting(false)
+                }
+            }
+            .draggable(group.dragID.uuidString)
+            .dropDestination(for: String.self) { items, _ in
+                guard let text = items.first, let dragID = UUID(uuidString: text),
+                      let source = editor.library.groups.first(where: { $0.dragID == dragID }) else { return false }
+                withAnimation(.snappy(duration: 0.2)) {
+                    editor.moveGroup(source.id, to: group.id)
+                }
+                return true
+            } isTargeted: { targeted in
+                dropTargetGroup = targeted ? group.id : (dropTargetGroup == group.id ? nil : dropTargetGroup)
+            }
     }
 
     private func photoRow(_ photo: Photo) -> some View {
@@ -125,7 +162,7 @@ struct LibraryView: View {
                     Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange).help("開けません。クリックで再試行")
                 }
             }.padding(.vertical, 4).padding(.leading, 27).padding(.trailing, 6).contentShape(Rectangle())
-                .background(selected ? appearance.palette.selection : .clear, in: .rect(cornerRadius: 6))
+                .background(selected ? appearance.selectionColor(for: colorScheme) : .clear, in: .rect(cornerRadius: 6))
         }.buttonStyle(.plain).help(photo.url.path)
             .accessibilityAddTraits(selected ? .isSelected : [])
     }

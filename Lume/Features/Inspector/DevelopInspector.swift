@@ -3,6 +3,8 @@ import LumeCore
 
 struct DevelopInspector: View {
     let editor: Editor
+    @Environment(Appearance.self) private var appearance
+    @Environment(\.colorScheme) private var colorScheme
     @ViewState private var layers = true
     @ViewState private var light = true
     @ViewState private var color = true
@@ -13,13 +15,25 @@ struct DevelopInspector: View {
             VStack(alignment: .leading, spacing: 14) {
                 if let store = editor.store {
                     HistogramView(editor: editor)
+                    Button(action: editor.beginCrop) {
+                        Label("クロップ", systemImage: "crop")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(!editor.canCrop)
+                    .help("トリミング（R）")
                     Divider()
                     DisclosureGroup(isExpanded: $layers) {
                         LayerList(editor: editor, store: store)
                     } label: {
                         HStack {
-                            Text("レイヤー").fontWeight(.semibold)
-                            Spacer()
+                            Button {
+                                withAnimation { layers.toggle() }
+                            } label: {
+                                Text("レイヤー").fontWeight(.semibold)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
+                            }.buttonStyle(.plain)
                             Button("レイヤーを追加", systemImage: "plus") { editor.edit(.add) }
                                 .labelStyle(.iconOnly).buttonStyle(.borderless).help("レイヤーを追加")
                         }
@@ -35,11 +49,17 @@ struct DevelopInspector: View {
                 }
                 if editor.library.selected != nil {
                     DisclosureGroup(isExpanded: $info) { PhotoInfo(editor: editor) } label: {
-                        Text("写真情報").fontWeight(.semibold)
+                        Button {
+                            withAnimation { info.toggle() }
+                        } label: {
+                            Text("写真情報").fontWeight(.semibold)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }.buttonStyle(.plain)
                     }
                 }
             }.padding(14)
-        }.background(Color(nsColor: .windowBackgroundColor))
+        }.background(appearance.resolvedBackgroundColor(for: colorScheme))
     }
 
     private func adjustments(_ title: String, _ keys: [Adjustment], _ store: EditorStore,
@@ -54,7 +74,13 @@ struct DevelopInspector: View {
             .disabled(!store.current.layers[store.index].enabled)
             .padding(.top, 6)
         } label: {
-            Text(title).fontWeight(.semibold)
+            Button {
+                withAnimation { expanded.wrappedValue.toggle() }
+            } label: {
+                Text(title).fontWeight(.semibold)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }.buttonStyle(.plain)
         }
     }
 }

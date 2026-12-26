@@ -15,6 +15,7 @@ struct PhotoGrid: View {
     let editor: Editor
     let group: PhotoGroup
     @Environment(Appearance.self) private var appearance
+    @Environment(\.colorScheme) private var colorScheme
     @FocusState private var focused: Bool
     private let gap: CGFloat = 12
     private let margin: CGFloat = 16
@@ -32,6 +33,14 @@ struct PhotoGrid: View {
                             tile(photo, width: cellWidth).id(photo.id)
                         }
                     }.padding(margin)
+                }
+                .background {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            focused = true
+                            editor.library.selectTile(nil)
+                        }
                 }
                 .focusable().focused($focused).focusEffectDisabled()
                 .onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow]) { key in
@@ -71,11 +80,17 @@ struct PhotoGrid: View {
                 }
             }
         }
+        .background {
+            if let bg = appearance.backgroundColor(for: colorScheme) {
+                bg
+            }
+        }
     }
 
     private func tile(_ photo: Photo, width: CGFloat) -> some View {
         let selected = editor.library.selected?.id == photo.id
-        let palette = appearance.palette
+        let accent = appearance.accentColor(for: colorScheme)
+        let selection = appearance.selectionColor(for: colorScheme)
         return VStack(spacing: 6) {
             Thumbnail(photo: photo, editor: editor, width: width, mode: .fit)
                 .frame(maxWidth: .infinity).frame(height: width * 0.75)
@@ -83,14 +98,14 @@ struct PhotoGrid: View {
                 .clipShape(.rect(cornerRadius: 6))
                 .overlay {
                     if selected {
-                        RoundedRectangle(cornerRadius: 6).strokeBorder(palette.accent, lineWidth: 3)
+                        RoundedRectangle(cornerRadius: 6).strokeBorder(accent, lineWidth: 3)
                     }
                 }
             Text(photo.name)
                 .font(.callout).fontWeight(selected ? .medium : .regular)
                 .lineLimit(1).truncationMode(.middle)
                 .padding(.horizontal, 5).padding(.vertical, 2)
-                .background(selected ? palette.selection : .clear, in: .rect(cornerRadius: 4))
+                .background(selected ? selection : .clear, in: .rect(cornerRadius: 4))
         }
         .contentShape(Rectangle())
         .onTapGesture(count: 2) { editor.select(photo) }

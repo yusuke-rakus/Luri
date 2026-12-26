@@ -4,6 +4,8 @@ import LumeCore
 struct CropInspector: View {
     let editor: Editor
     let session: CropSession
+    @Environment(Appearance.self) private var appearance
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -35,5 +37,10 @@ struct CropInspector: View {
                 Button("適用", action: editor.applyCrop).buttonStyle(.borderedProminent)
             }
         }.padding(16)
+        .background {
+            if let bg = appearance.backgroundColor(for: colorScheme) {
+                bg
+            }
+        }
     }
 }
