@@ -1,0 +1,6 @@
+.build/
+docs/images/
+.swiftpm/
+.DS_Store
+xcuserdata/
+*.xcuserstate

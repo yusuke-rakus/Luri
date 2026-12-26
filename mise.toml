@@ -1,0 +1,20 @@
+[tasks.build]
+description = "開発用の Lume.app を作成"
+run = "bash scripts/bundle.sh build"
+
+[tasks.check]
+description = "機能テストと開発版のビルド"
+run = "bash scripts/check.sh"
+
+[tasks.dev]
+description = "開発版を作成して起動"
+depends = ["build"]
+run = 'open "$PWD/.build/Lume.app"'
+
+[tasks.install]
+description = "専用の固定署名で初回導入または更新"
+run = "bash scripts/bundle.sh install"
+
+[tasks.start]
+description = "インストール済みの Lume を起動"
+run = 'bash scripts/bundle.sh start'

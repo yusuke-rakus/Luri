@@ -1,0 +1,149 @@
+import CoreImage
+import Foundation
+import Testing
+@testable import Lume
+@testable import LumeCore
+
+private actor DeferredReply: AssistantClient {
+    private var waiting: CheckedContinuation<AssistantReply, any Error>?
+    private(set) var requests: [AssistantRequest] = []
+    func send(_ request: AssistantRequest, conversation: UUID,
+              progress: @escaping @Sendable () -> Void) async throws -> AssistantReply {
+        requests.append(request)
+        progress()
+        return try await withCheckedThrowingContinuation { waiting = $0 }
+    }
+
+    func finish(_ error: AssistantFailure? = nil) {
+        defer { waiting = nil }
+        if let error { waiting?.resume(throwing: error) }
+        else { waiting?.resume(returning: .init(kind: .edit, message: "明るく", changes: [.exposure: 0.3])) }
+    }
+
+    func shutdown() { finish(.connection) }
+}
+
+@MainActor private func waitUntil(_ condition: () async -> Bool) async throws {
+    let deadline = ContinuousClock.now + .seconds(8)
+    while !(await condition()) {
+        try #require(ContinuousClock.now < deadline)
+        try await Task.sleep(for: .milliseconds(10))
+    }
+}
+
+@Test @MainActor func assistantConversation() async throws {
+    let folder = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let a = folder.appending(path: "one.jpg"), b = folder.appending(path: "two.jpg")
+    try makeFixture(a, type: .jpeg)
+    try makeFixture(b, type: .jpeg)
+    let client = DeferredReply()
+    let repo = EditRepository(directory: folder.appending(path: "settings"))
+    let editor = Editor(repository: repo, assistant: client)
+    editor.add([a, b])
+    try await waitUntil { editor.store != nil && editor.histogram != nil }
+    let store = try #require(editor.store)
+    let chat = try #require(editor.chat)
+    chat.draft = "明るく"
+    editor.send()
+    try await waitUntil { chat.receiving }
+    #expect(await client.requests.first?.text.contains("histogram") == true)
+    editor.edit(.set(store.selected, .exposure, 0.2, .ev))
+    editor.history(redo: false)
+    await client.finish()
+    try await waitUntil { !chat.busy }
+    #expect(store.current.layers.count == 1)
+    let proposal = try #require(chat.proposal)
+    chat.apply(proposal, editor: editor, store: store)
+    #expect(store.current.layers.last?.source == .ai)
+    editor.edit(.set(store.selected, .exposure, 0.45, .ev))
+    chat.draft = "明るく"
+    editor.send()
+    try await waitUntil { chat.receiving }
+    let next = await client.requests.last?.text ?? ""
+    #expect(next.contains("0.45") && !next.contains("histogram"))
+    await client.finish()
+    try await waitUntil { !chat.busy }
+    #expect(store.current.layers.count == 3)
+    await editor.saves.flush()
+    #expect(try await repo.load(store.photo)?.layers == store.current.layers)
+    let reopened = Editor(repository: repo, assistant: DeferredReply())
+    reopened.add([store.photo.url])
+    try await waitUntil { reopened.store != nil }
+    #expect(reopened.store?.current.layers == store.current.layers)
+    #expect(reopened.chat?.messages.isEmpty == true && reopened.chat?.draft.isEmpty == true)
+    let expected = store.current
+    for failure in [AssistantFailure.login, .limit, .invalid, .isolation, .timeout, .version, .connection] {
+        chat.draft = "調整"
+        editor.send()
+        try await waitUntil { chat.receiving }
+        await client.finish(failure)
+        try await waitUntil { !chat.busy }
+        #expect(chat.error != nil && store.current == expected)
+    }
+    editor.send(retry: true)
+    try await waitUntil { chat.receiving }
+    chat.stop()
+    await client.finish()
+    #expect(store.current == expected)
+    chat.draft = "調整"
+    editor.send()
+    try await waitUntil { chat.receiving }
+    chat.draft = "次の下書き"
+    editor.select(Photo(store.photo.url == a ? b : a))
+    await client.finish()
+    try await waitUntil { editor.store != nil }
+    #expect(editor.chat?.messages.isEmpty == true && editor.chat?.draft == "")
+    #expect(store.current == expected && !chat.busy)
+    editor.select(store.photo)
+    try await waitUntil { editor.store === store }
+    #expect(editor.chat?.draft == "次の下書き")
+}
+
+@Test @MainActor func comparisonDoesNotChangeExportOrAssistantPixels() async throws {
+    let folder = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let url = folder.appending(path: "input.jpg")
+    try makeFixture(url, type: .jpeg)
+    let client = DeferredReply()
+    let editor = Editor(repository: EditRepository(directory: folder.appending(path: "settings")), assistant: client)
+    editor.add([url])
+    try await waitUntil { editor.histogram != nil }
+    let store = try #require(editor.store)
+    editor.edit(.set(store.selected, .saturation, -100, .relative))
+    editor.edit(.set(store.selected, .exposure, 5, .ev))
+    try await waitUntil { editor.histogram != nil }
+    let stats = try #require(editor.histogram)
+    #expect(stats.whites == stats.count && stats.count > 0)
+    let state = store.committed
+    var reference: [Data]?
+    for mode in [ComparisonState.Mode.normal, .before, .split] {
+        editor.comparison.toggle(mode)
+        editor.comparison.move(to: 0.7)
+        editor.showWhites = mode != .normal
+        editor.zoom(1)
+        editor.chat?.draft = "確認"
+        editor.send()
+        try await waitUntil { editor.chat?.receiving == true }
+        let request = try #require(await client.requests.last)
+        editor.chat?.stop()
+        await client.finish()
+        let output = folder.appending(path: mode.rawValue + ".jpg")
+        try await JPEGExport(photo: store.photo, state: store.committed, destination: output, quality: 90).write()
+        let data = [request.jpeg, try Data(contentsOf: output)]
+        if let reference {
+            #expect(data == reference)
+        } else {
+            for bytes in data {
+                let image = try #require(CIImage(data: bytes))
+                #expect(image.extent.size == CGSize(width: 120, height: 240))
+                #expect(sample(image).prefix(3).allSatisfy { $0 > 0.95 })
+            }
+            reference = data
+        }
+        #expect(store.current == state)
+    }
+    editor.history(redo: false)
+    #expect(store.current.layers.first?.values == [.saturation: -100])
+    await editor.saves.flush()
+}

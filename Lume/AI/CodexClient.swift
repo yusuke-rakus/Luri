@@ -1,0 +1,201 @@
+import Foundation
+
+package actor CodexClient: AssistantClient {
+    private typealias Object = [String: Any]
+    private let launch: @Sendable () throws -> any CodexTransport
+    private var server: (any CodexTransport)?
+    private var threads: [UUID: String] = [:]
+    private var sequence = 0
+    private var active: UUID?
+    private var turn: (thread: String, id: String)?
+    private var expired: UUID?
+    private var interrupted: UUID?
+    package init() { launch = { try CodexProcess() } }
+    init(launch: @escaping @Sendable () throws -> any CodexTransport) { self.launch = launch }
+
+    package func shutdown() {
+        server?.stop()
+        server = nil
+        threads.removeAll()
+        turn = nil
+    }
+
+    private func write(_ object: Object) throws {
+        guard let server else { throw AssistantFailure.connection }
+        var data = try JSONSerialization.data(withJSONObject: object)
+        data.append(10)
+        server.enqueue(data)
+    }
+
+    private func read() async throws -> Object {
+        guard let server else { throw AssistantFailure.connection }
+        // Cancelling an AsyncStream consumer closes the whole stream. Let an interrupted
+        // turn wake this read without invalidating every other photo's conversation.
+        let packet = await Task {
+            var iterator = server.lines.makeAsyncIterator()
+            return await iterator.next()
+        }.value
+        guard let line = packet,
+              let object = try JSONSerialization.jsonObject(with: line) as? Object else { throw AssistantFailure.connection }
+        try Task.checkCancellation()
+        // Reject server-initiated requests and unexpected execution before handling any result.
+        let method = object["method"] as? String ?? ""
+        if (object["id"] != nil && !method.isEmpty) || method.hasPrefix("hook/") {
+            throw AssistantFailure.isolation
+        }
+        if method == "item/started" || method == "item/completed",
+           let params = object["params"] as? Object, let item = params["item"] as? Object,
+           let type = item["type"] as? String,
+           !["userMessage", "agentMessage", "reasoning", "contextCompaction"].contains(type) {
+            throw AssistantFailure.isolation
+        }
+        return object
+    }
+
+    private func call(_ method: String, _ params: Object = [:]) async throws -> Object {
+        try Task.checkCancellation()
+        sequence += 1
+        let id = sequence
+        try write(["method": method, "id": id, "params": params])
+        while true {
+            let response = try await read()
+            guard response["id"] as? Int == id else { continue }
+            guard let result = response["result"] as? Object else { throw Self.failure(response["error"]) }
+            return result
+        }
+    }
+
+    static func failure(_ error: Any?) -> AssistantFailure {
+        let info = String(describing: error).lowercased()
+        if ["usage", "ratelimit", "rate limit", "429", "quota"].contains(where: info.contains) { return .limit }
+        if ["auth", "login", "401"].contains(where: info.contains) { return .login }
+        return .connection
+    }
+
+    private func connect() async throws {
+        server = try launch()
+        _ = try await call("initialize", ["clientInfo": ["name": "lume", "version": "1"],
+                                           "capabilities": ["experimentalApi": true]])
+        try write(["method": "initialized"])
+    }
+
+    static func isolatedThread(_ result: [String: Any]) throws -> String {
+        guard result["isolatedDynamicTools"] as? Bool == true, result["approvalPolicy"] as? String == "never",
+              result["modelProvider"] as? String == "openai",
+              (result["instructionSources"] as? [Any])?.isEmpty == true,
+              let thread = result["thread"] as? Object, thread["ephemeral"] as? Bool == true,
+              thread["cliVersion"] as? String == CodexProcess.version,
+              (thread["environments"] as? [Any])?.isEmpty == true,
+              let id = thread["id"] as? String, !id.isEmpty else { throw AssistantFailure.isolation }
+        return id
+    }
+
+    private func prepare(_ conversation: UUID) async throws -> String {
+        if server == nil { try await connect() }
+        let account = try await call("account/read")
+        guard (account["account"] as? Object)?["type"] as? String == "chatgpt" else { throw AssistantFailure.login }
+        let limits = try await call("account/rateLimits/read")
+        if let rate = limits["rateLimits"] as? Object,
+           rate["rateLimitReachedType"] is String || rate["spendControlReached"] as? Bool == true {
+            throw AssistantFailure.limit
+        }
+        let thread: String
+        if let id = threads[conversation] {
+            thread = id
+        } else {
+            let list = try await call("model/list")
+            let models = (list["data"] as? [Object] ?? []).filter {
+                ($0["inputModalities"] as? [String])?.contains("image") == true && $0["hidden"] as? Bool != true
+            }
+            guard let model = (models.first { $0["isDefault"] as? Bool == true } ?? models.first)?["model"] as? String,
+                  let server else { throw AssistantFailure.unavailable }
+            if QualityMetrics.enabled { print("Lume ai.cli=\(CodexProcess.version) model=\(model)") }
+            let result = try await call("thread/start", [
+                "cwd": server.directory.path, "model": model, "modelProvider": "openai",
+                "allowProviderModelFallback": false, "approvalPolicy": "never", "ephemeral": true,
+                "isolatedDynamicTools": true, "dynamicTools": [], "environments": [],
+                "baseInstructions": "写真現像のアシスタントです。外部操作は行わず日本語で簡潔に答えてください。",
+                "developerInstructions": """
+                最新の画像と layers（上から適用順）を正とする。補正依頼は edit、説明は explanation、不明点は question。
+                message は理由や回答。changes は edit の新規レイヤー分だけ、他は空配列。既存層は変更しない。
+                例: 現在+0.5 EVからさらに+0.3なら露出0.3。未指定は補正なし。相対値は単位が空文字で0は無補正。
+                RAW色温度のみ目標K。parametersの項目、範囲、単位を厳守し項目を重複させない。
+                """
+            ])
+            thread = try Self.isolatedThread(result)
+            threads[conversation] = thread
+        }
+        let hooks = try await call("hooks/list", ["threadId": thread])
+        guard let entries = hooks["data"] as? [Object], !entries.isEmpty,
+              entries.allSatisfy({ entry in
+                  ["hooks", "errors", "warnings"].allSatisfy { (entry[$0] as? [Any])?.isEmpty == true }
+              }) else { throw AssistantFailure.isolation }
+        return thread
+    }
+
+    private func interrupt(_ token: UUID, timeout: Bool) {
+        guard active == token else { return }
+        if timeout { expired = token }
+        if let turn, interrupted != token {
+            interrupted = token
+            sequence += 1
+            try? write(["method": "turn/interrupt", "id": sequence,
+                        "params": ["threadId": turn.thread, "turnId": turn.id]])
+            if !timeout {
+                Task {
+                    try await Task.sleep(for: .seconds(2))
+                    if active == token { shutdown() }
+                }
+            }
+        }
+        if timeout || turn == nil { shutdown() }
+    }
+
+    package func send(_ request: AssistantRequest, conversation: UUID,
+                      progress: @escaping @Sendable () -> Void) async throws -> AssistantReply {
+        guard active == nil else { throw AssistantFailure.connection }
+        let token = UUID()
+        active = token
+        let timer = Task {
+            try await Task.sleep(for: .seconds(90))
+            interrupt(token, timeout: true)
+        }
+        defer { timer.cancel(); active = nil; turn = nil; expired = nil; interrupted = nil }
+        do {
+            return try await withTaskCancellationHandler {
+                let thread = try await prepare(conversation)
+                let inputs: [Object] = [["type": "text", "text": request.text],
+                                        ["type": "image", "url": "data:image/jpeg;base64," + request.jpeg.base64EncodedString()]]
+                let result = try await call("turn/start", ["threadId": thread, "input": inputs,
+                                                           "environments": [], "outputSchema": AssistantReply.schema])
+                guard let id = (result["turn"] as? Object)?["id"] as? String else { throw AssistantFailure.invalid }
+                turn = (thread, id)
+                var answer: String?
+                var started = false
+                while true {
+                    let event = try await read()
+                    guard let params = event["params"] as? Object, params["threadId"] as? String == thread else { continue }
+                    if event["method"] as? String == "turn/completed", let end = params["turn"] as? Object,
+                       end["id"] as? String == id {
+                        guard end["status"] as? String == "completed" else { throw Self.failure(end["error"]) }
+                        guard let answer else { throw AssistantFailure.invalid }
+                        return try AssistantReply.parse(answer, raw: request.raw)
+                    }
+                    guard params["turnId"] as? String == id else { continue }
+                    if event["method"] as? String == "item/agentMessage/delta", !started {
+                        started = true
+                        progress()
+                    }
+                    if event["method"] as? String == "item/completed", let item = params["item"] as? Object,
+                       item["type"] as? String == "agentMessage" { answer = item["text"] as? String }
+                }
+            } onCancel: {
+                Task { await self.interrupt(token, timeout: false) }
+            }
+        } catch {
+            if Task.isCancelled { interrupt(token, timeout: false) } else { shutdown() }
+            if expired == token { throw AssistantFailure.timeout }
+            throw error as? AssistantFailure ?? AssistantFailure.connection
+        }
+    }
+}

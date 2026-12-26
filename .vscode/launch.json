@@ -1,0 +1,24 @@
+{
+  "configurations": [
+    {
+      "type": "swift",
+      "request": "launch",
+      "args": [],
+      "cwd": "${workspaceFolder:lume}",
+      "name": "Debug Lume",
+      "target": "Lume",
+      "configuration": "debug",
+      "preLaunchTask": "swift: Build Debug Lume"
+    },
+    {
+      "type": "swift",
+      "request": "launch",
+      "args": [],
+      "cwd": "${workspaceFolder:lume}",
+      "name": "Release Lume",
+      "target": "Lume",
+      "configuration": "release",
+      "preLaunchTask": "swift: Build Release Lume"
+    }
+  ]
+}

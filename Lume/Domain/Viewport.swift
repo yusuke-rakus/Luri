@@ -1,0 +1,45 @@
+import Foundation
+
+// Both image and viewport sizes are in pixels. Origin is at the bottom left like Core Image.
+package struct Viewport: Equatable {
+    package private(set) var zoom: CGFloat?
+    package private(set) var focus = CGPoint(x: 0.5, y: 0.5)
+
+    package init() {}
+
+    package func scale(_ image: CGSize, in view: CGSize) -> CGFloat {
+        zoom ?? min(view.width / image.width, view.height / image.height)
+    }
+
+    package func rect(_ image: CGSize, in view: CGSize) -> CGRect {
+        let factor = scale(image, in: view)
+        func offset(_ length: CGFloat, _ space: CGFloat, _ center: CGFloat) -> CGFloat {
+            if length <= space { return factor >= 1 ? ((space - length) / 2).rounded() : (space - length) / 2 }
+            return max(space - length, min(0, space / 2 - center * length)).rounded()
+        }
+        let width = image.width * factor, height = image.height * factor
+        return CGRect(x: offset(width, view.width, focus.x), y: offset(height, view.height, focus.y),
+                      width: width, height: height)
+    }
+
+    package mutating func magnify(to value: CGFloat, at point: CGPoint, image: CGSize, view: CGSize) {
+        let old = rect(image, in: view)
+        guard old.width > 0, old.height > 0 else { return }
+        let factor = min(16, max(0.01, value))
+        zoom = factor
+        focus = CGPoint(x: (point.x - old.minX) / old.width + (view.width / 2 - point.x) / (image.width * factor),
+                        y: (point.y - old.minY) / old.height + (view.height / 2 - point.y) / (image.height * factor))
+        pan(.zero, image: image, view: view)
+    }
+
+    package mutating func pan(_ delta: CGSize, image: CGSize, view: CGSize) {
+        let frame = rect(image, in: view)
+        guard frame.width > 0, frame.height > 0 else { return }
+        func center(_ start: CGFloat, _ length: CGFloat, _ space: CGFloat, _ shift: CGFloat) -> CGFloat {
+            guard length > space else { return 0.5 }
+            return (space / 2 - min(0, max(space - length, start + shift))) / length
+        }
+        focus = CGPoint(x: center(frame.minX, frame.width, view.width, delta.width),
+                        y: center(frame.minY, frame.height, view.height, delta.height))
+    }
+}
