@@ -113,15 +113,20 @@ struct SettingsView: View {
         let accent = appearance.accentColor(for: colorScheme)
         let selection = appearance.selectionColor(for: colorScheme)
 
-        HStack(spacing: 0) {
+        NavigationSplitView {
             sidebar(selection: selection)
-                .frame(width: 224)
+                .navigationSplitViewColumnWidth(224)
                 .background(bg.opacity(0.96))
-            Divider()
-            detail(isDark: isDark, activeColors: activeColors, accent: accent, bg: bg)
+        } detail: {
+            Group {
+                switch category {
+                case .appearance: detail(isDark: isDark, activeColors: activeColors, accent: accent, bg: bg)
+                }
+            }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(bg)
         }
+        .sidebarToggleStyle()
         .onExitCommand { onClose() }
     }
 
@@ -136,6 +141,7 @@ struct SettingsView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .controlHover()
             .help("アプリに戻る（Esc）")
 
             HStack(spacing: 6) {
@@ -232,44 +238,7 @@ struct SettingsView: View {
                             title: "テーマ",
                             subtitle: "プリセットを選択してから、色を調整します"
                         ) {
-                            HStack(spacing: 8) {
-                                if appearance.isCustom {
-                                    Text("カスタム")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Menu {
-                                    ForEach(AppearanceTheme.allCases) { theme in
-                                        Button {
-                                            appearance.selectTheme(theme)
-                                        } label: {
-                                            HStack {
-                                                Text(theme.rawValue)
-                                                if appearance.theme == theme && !appearance.isCustom {
-                                                    Image(systemName: "checkmark")
-                                                }
-                                            }
-                                        }
-                                    }
-                                } label: {
-                                    HStack(spacing: 6) {
-                                        Circle()
-                                            .fill(appearance.theme == .system
-                                                  ? AnyShapeStyle(AngularGradient(colors: [.red, .orange, .yellow, .green, .blue, .purple, .red], center: .center))
-                                                  : AnyShapeStyle(appearance.theme.colors(isDark: isDark).accent.swiftUIColor))
-                                            .frame(width: 12, height: 12)
-                                        Text(appearance.theme.rawValue)
-                                        Image(systemName: "chevron.up.chevron.down")
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
-                                    .background(.quaternary.opacity(0.45), in: .rect(cornerRadius: 7))
-                                }
-                                .menuStyle(.borderlessButton)
-                                .fixedSize()
-                            }
+                            ThemePicker(appearance: appearance, isDark: isDark)
                         }
 
                         Divider().padding(.horizontal, 16)
@@ -357,6 +326,96 @@ struct SettingsView: View {
     }
 }
 
+private struct ThemePicker: View {
+    let appearance: Appearance
+    let isDark: Bool
+    @ViewState private var isPresented = false
+    @ViewState private var highlighted: AppearanceTheme?
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        Button {
+            highlighted = nil
+            isPresented = true
+        } label: {
+            Text(appearance.theme.rawValue)
+                .frame(minWidth: 80)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(.quaternary.opacity(0.45), in: .rect(cornerRadius: 7))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("テーマ")
+        .accessibilityValue(appearance.theme.rawValue)
+        .popover(isPresented: $isPresented, arrowEdge: .bottom) {
+            VStack(spacing: 0) {
+                ForEach(AppearanceTheme.allCases) { theme in
+                    option(theme)
+                }
+            }
+            .padding(6)
+            .frame(width: 240)
+            .focusable().focused($focused).focusEffectDisabled()
+            .onAppear { focused = true }
+            .onKeyPress(keys: [.upArrow, .downArrow]) { event in
+                let themes = AppearanceTheme.allCases
+                let index = themes.firstIndex(of: highlighted ?? appearance.theme) ?? 0
+                let step = event.key == .upArrow ? -1 : 1
+                highlighted = themes[(index + step + themes.count) % themes.count]
+                return .handled
+            }
+            .onKeyPress(keys: [.return, .space]) { _ in
+                select(highlighted ?? appearance.theme)
+                return .handled
+            }
+            .onExitCommand { isPresented = false }
+        }
+    }
+
+    private func option(_ theme: AppearanceTheme) -> some View {
+        let colors = theme.colors(isDark: isDark)
+        let accent = theme == .system ? Color(nsColor: .controlAccentColor) : colors.accent.swiftUIColor
+        let background = theme == .system ? Color(nsColor: .windowBackgroundColor) : colors.background.swiftUIColor
+        let selected = appearance.theme == theme && !appearance.isCustom
+
+        return Button {
+            select(theme)
+        } label: {
+            HStack(spacing: 9) {
+                Text("Aa")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(accent)
+                    .frame(width: 24, height: 24)
+                    .background(background, in: Circle())
+                    .overlay(Circle().strokeBorder(.separator.opacity(0.6)))
+                    .accessibilityHidden(true)
+                Text(theme.rawValue)
+                Spacer()
+                if selected {
+                    Image(systemName: "checkmark").accessibilityHidden(true)
+                }
+            }
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 10)
+            .frame(height: 34)
+            .background(highlighted == theme ? Color.primary.opacity(0.07) : .clear, in: .rect(cornerRadius: 10))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .onHover { inside in
+            if inside { highlighted = theme }
+            else if highlighted == theme { highlighted = nil }
+        }
+    }
+
+    private func select(_ theme: AppearanceTheme) {
+        appearance.selectTheme(theme)
+        isPresented = false
+    }
+}
+
 private struct HexColorControl: View {
     let rgb: ThemeColor
     let onChange: (ThemeColor) -> Void
@@ -371,7 +430,7 @@ private struct HexColorControl: View {
     }
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 16) {
             ColorPicker("", selection: Binding(
                 get: { rgb.swiftUIColor },
                 set: { newColor in
@@ -381,20 +440,19 @@ private struct HexColorControl: View {
                 }
             ), supportsOpacity: false)
             .labelsHidden()
-            .frame(width: 24, height: 24)
+            .fixedSize()
+            .frame(height: 24)
 
             TextField("#000000", text: $hexText)
                 .textFieldStyle(.plain)
                 .font(.system(.callout, design: .monospaced))
-                .frame(width: 72)
+                .frame(width: 60)
                 .focused($focused)
                 .onSubmit { commitHex() }
                 .onChange(of: focused) { _, isFocused in
                     if !isFocused { commitHex() }
                 }
-                .onChange(of: rgb) { _, newValue in
-                    if !focused { hexText = newValue.hex }
-                }
+                .onChange(of: rgb) { _, newValue in hexText = newValue.hex }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
@@ -408,7 +466,7 @@ private struct HexColorControl: View {
     private func commitHex() {
         if let parsed = ThemeColor(hex: hexText) {
             hexText = parsed.hex
-            onChange(parsed)
+            if parsed.hex != rgb.hex { onChange(parsed) }
         } else {
             hexText = rgb.hex
         }
