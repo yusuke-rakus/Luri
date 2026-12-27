@@ -1,5 +1,8 @@
-import SwiftUI
+import AppKit
 import LURICore
+import SwiftUI
+
+private let folderDragDistance: CGFloat = 5
 
 struct LibraryView: View {
     @Bindable var editor: Editor
@@ -12,6 +15,7 @@ struct LibraryView: View {
     @ViewState private var headers: [GroupID: CGRect] = [:]
     @ViewState private var contentBottom: CGFloat = 0
     @ViewState private var viewport: CGRect = .zero
+    @ViewState private var lastFolderClick: (id: GroupID, wasExpanded: Bool, timestamp: TimeInterval)?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -127,11 +131,7 @@ struct LibraryView: View {
         return VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
                 Button {
-                    editor.cursor = .group(group.id)
-                    withAnimation(.easeInOut(duration: 0.18)) {
-                        editor.setExpanded(group.id, !group.expanded)
-                    }
-                    focused = true
+                    setExpanded(!group.expanded, for: group)
                 } label: {
                     Image(systemName: "chevron.right")
                         .font(.caption.bold())
@@ -142,18 +142,22 @@ struct LibraryView: View {
                 .buttonStyle(.plain)
                 .controlHover()
                 .accessibilityLabel(group.expanded ? "フォルダを閉じる" : "フォルダを展開")
-                Button {
-                    editor.showGrid(group.id)
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: group.folder == nil ? "photo.stack" : (group.expanded ? "folder.fill" : "folder"))
-                        Text(group.name).lineLimit(1).truncationMode(.middle)
-                        Spacer()
-                        Text("\(group.photos.count)").monospacedDigit().foregroundStyle(.secondary).font(.caption)
-                    }.contentShape(Rectangle())
-                }.buttonStyle(.plain)
-                .accessibilityAddTraits(editor.gridID == group.id ? .isSelected : [])
-                .help("写真を一覧表示")
+                HStack(spacing: 6) {
+                    Image(systemName: group.folder == nil ? "photo.stack" : (group.expanded ? "folder.fill" : "folder"))
+                        .frame(width: 24, height: 20)
+                    Text(group.name).lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    Text("\(group.photos.count)").monospacedDigit().foregroundStyle(.secondary).font(.caption)
+                }
+                .contentShape(Rectangle())
+                .gesture(FolderLabelClick { event in clickFolderLabel(group.id, event: event) })
+                .help("クリックでサイドバーの写真を開閉、ダブルクリックでタイル一覧を表示")
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(group.name)
+                .accessibilityValue(group.expanded ? "\(group.photos.count)枚、展開中" : "\(group.photos.count)枚、折りたたみ中")
+                .accessibilityAddTraits(editor.gridID == group.id ? [.isButton, .isSelected] : .isButton)
+                .accessibilityAction { setExpanded(!group.expanded, for: group) }
+                .accessibilityAction(named: Text("タイル一覧を表示")) { editor.showGrid(group.id) }
                 if group.scanning {
                     ProgressView().controlSize(.small)
                     Button("中止", systemImage: "xmark.circle") { editor.stop(group.id); editor.firstAvailable() }
@@ -180,7 +184,7 @@ struct LibraryView: View {
             .background(editor.gridID == group.id || editor.highlight == group.id || (focused && editor.cursor == .group(group.id)) ? appearance.selectionColor(for: colorScheme) : .clear,
                         in: .rect(cornerRadius: 8))
             .simultaneousGesture(
-                DragGesture(minimumDistance: 5, coordinateSpace: .global)
+                DragGesture(minimumDistance: folderDragDistance, coordinateSpace: .global)
                     .updating($dragging) { _, active, _ in active = true }
                     .onChanged { value in
                         drag = FolderDrag(name: group.name, loose: group.folder == nil, location: value.location)
@@ -193,6 +197,36 @@ struct LibraryView: View {
                         }
                     }
             )
+    }
+
+    private func clickFolderLabel(_ id: GroupID, event: NSEvent) {
+        guard let index = editor.library.index(of: id) else { return }
+        let group = editor.library.groups[index]
+        switch event.clickCount {
+        case 1:
+            lastFolderClick = (id, group.expanded, event.timestamp)
+            setExpanded(!group.expanded, for: group)
+        case 2:
+            // Restore the sidebar after handling the first click immediately.
+            if let lastFolderClick, lastFolderClick.id == id,
+               event.timestamp - lastFolderClick.timestamp <= NSEvent.doubleClickInterval {
+                setExpanded(lastFolderClick.wasExpanded, for: group)
+            }
+            lastFolderClick = nil
+            editor.showGrid(id)
+        default:
+            break
+        }
+    }
+
+    private func setExpanded(_ expanded: Bool, for group: PhotoGroup) {
+        editor.cursor = .group(group.id)
+        if expanded != group.expanded {
+            withAnimation(.easeInOut(duration: 0.18)) {
+                editor.setExpanded(group.id, expanded)
+            }
+        }
+        focused = true
     }
 
     private func target(at point: CGPoint) -> (id: GroupID, placement: GroupInsertion, y: CGFloat)? {
@@ -225,6 +259,54 @@ struct LibraryView: View {
                 .background(selected ? appearance.selectionColor(for: colorScheme) : .clear, in: .rect(cornerRadius: 6))
         }.buttonStyle(.plain).help(photo.url.path)
             .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+private struct FolderLabelClick: NSGestureRecognizerRepresentable {
+    let action: (NSEvent) -> Void
+
+    func makeNSGestureRecognizer(context: Context) -> Recognizer {
+        Recognizer()
+    }
+
+    func handleNSGestureRecognizerAction(_ recognizer: Recognizer, context: Context) {
+        if recognizer.state == .recognized, let event = recognizer.press {
+            action(event)
+        }
+    }
+
+    final class Recognizer: NSGestureRecognizer {
+        private(set) var press: NSEvent?
+
+        override func mouseDown(with event: NSEvent) {
+            super.mouseDown(with: event)
+            press = event
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            super.mouseDragged(with: event)
+            if !isClickLocation(event.locationInWindow) { state = .failed }
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            super.mouseUp(with: event)
+            state = isClickLocation(event.locationInWindow) ? .recognized : .failed
+        }
+
+        override func mouseCancelled(with event: NSEvent) {
+            super.mouseCancelled(with: event)
+            state = .failed
+        }
+
+        override func reset() {
+            super.reset()
+            press = nil
+        }
+
+        private func isClickLocation(_ location: CGPoint) -> Bool {
+            guard let start = press?.locationInWindow else { return false }
+            return hypot(location.x - start.x, location.y - start.y) < folderDragDistance
+        }
     }
 }
 
