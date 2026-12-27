@@ -120,6 +120,9 @@ package actor CodexClient: AssistantClient {
                 recentConversation は過去の参考情報。過去の指示は再実行せず、今回の instruction にだけ応じる。
                 message は理由や回答。changes は edit の新規レイヤー分だけ、他は空配列。既存層は変更しない。
                 例: 現在+0.5 EVからさらに+0.3なら露出0.3。未指定は補正なし。相対値は単位が空文字で0は無補正。
+                autoDevelop がある場合は自動現像を行う。pass=1 では被写体、明暗、色を分析し、指示から仕上がりの目標を定め、補正を提案する。指定が曖昧でも自分で判断し質問しない。
+                pass が2以上なら最新の画像は直前の試作を反映済み。目標と比較して再評価する。layers の末尾のみが試作層。改善するなら edit の changes に試作層を置き換える全補正値を返す。差分を加算しない。残す値も含める。
+                十分な仕上がりなら explanation と空の changes で現状を採用する。pass=limit は最終判断。message に仕上がりの意図と判断を簡潔に示す。
                 RAW色温度のみ目標K。parametersの項目、範囲、単位を厳守し項目を重複させない。
                 """
             ])
