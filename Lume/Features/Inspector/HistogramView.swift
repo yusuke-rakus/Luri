@@ -7,7 +7,7 @@ struct HistogramView: View {
     var body: some View {
         let stats = editor.histogram
         VStack(spacing: 8) {
-            HStack {
+            HStack(spacing: 0) {
                 warning("黒つぶれ", count: stats?.blacks, active: $editor.showBlacks, color: .blue)
                 Spacer(minLength: 4)
                 warning("白飛び", count: stats?.whites, active: $editor.showWhites, color: .red)
@@ -43,12 +43,15 @@ struct HistogramView: View {
             value = (stats.quick ? "約" : "") + (percent > 0 && percent < 0.1 ? "0.1%未満" : String(format: "%.1f%%", percent))
         } else { value = "—" }
         return Toggle(isOn: active) {
-            VStack(spacing: 2) {
+            HStack(spacing: 4) {
                 Text(title)
                 Text(value).monospacedDigit()
             }
-            .font(.caption).frame(maxWidth: .infinity)
+            .font(.caption)
+            .lineLimit(1)
+            .minimumScaleFactor(0.85)
         }
+        .controlSize(.small)
         .toggleStyle(.button).tint(color).help("\(title)の強調を切り替え")
         .accessibilityLabel("\(title) \(value)")
     }
