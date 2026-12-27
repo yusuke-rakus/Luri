@@ -508,7 +508,7 @@ final class Editor {
                     session.onCommit = { [saves] state in
                         saves.enqueue(.init(photo: photo, state: state, baseline: baseline))
                     }
-                    conversations[photo.id] = Conversation()
+                    conversations[photo.id] = Conversation(photo: photo, repository: libraryRepository)
                     stores[photo.id] = session
                 }
                 activeSession = stores[photo.id]

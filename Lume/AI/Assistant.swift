@@ -31,10 +31,32 @@ package struct AssistantRequest: Sendable {
     let jpeg: Data
     let text: String
     let raw: Bool
+    var context: [[String: String]] = []
+
+    // Only complete exchanges. Do not forward status messages, layer IDs or timestamps.
+    package static func recentContext(_ messages: [ChatMessage]) -> [[String: String]] {
+        var pairs: [[String: String]] = []
+        for i in messages.indices.reversed() where i > 0 && messages[i].role == .assistant {
+            guard messages[i - 1].role == .user else { continue }
+            pairs.append(["user": String(messages[i - 1].text.prefix(1000)),
+                          "assistant": String(messages[i].text.prefix(1000))])
+            if pairs.count == 3 { break }
+        }
+        return pairs.reversed()
+    }
+
+    func inputText(newThread: Bool) throws -> String {
+        guard newThread, !context.isEmpty else { return text }
+        guard var payload = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else {
+            throw AssistantFailure.invalid
+        }
+        payload["recentConversation"] = context
+        return String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self)
+    }
 
     // ImageIO adds a new EXIF block for pixel dimensions even for a metadata-free CGImage.
     // Remove APP1 segments before SOS, leaving ICC (APP2) and compressed pixels untouched.
-    private static func strippingAPP1(_ data: Data) throws -> Data {
+    static func strippingAPP1(_ data: Data) throws -> Data {
         guard data.starts(with: [0xff, 0xd8]) else { throw AssistantFailure.image }
         var result = Data(data.prefix(2))
         var offset = 2
@@ -57,7 +79,7 @@ package struct AssistantRequest: Sendable {
     // Only pixels and the allowlisted values below cross the transport boundary.
     @concurrent
     package static func make(image: CIImage, state: Development, histogram: Histogram?,
-                             instruction: String) async throws -> Self {
+                             instruction: String, context: [[String: String]] = []) async throws -> Self {
         try Task.checkCancellation()
         let scale = min(1, 1536 / max(image.extent.width, image.extent.height))
         let resized = image.transformed(by: .init(scaleX: scale, y: scale), highQualityDownsample: true)
@@ -91,7 +113,7 @@ package struct AssistantRequest: Sendable {
                                     "whitePercent": 100 * Double(h.whites) / Double(h.count)] as [String: Any]
         }
         let json = try JSONSerialization.data(withJSONObject: payload)
-        return Self(jpeg: try strippingAPP1(data as Data), text: String(decoding: json, as: UTF8.self), raw: state.isRaw)
+        return Self(jpeg: try strippingAPP1(data as Data), text: String(decoding: json, as: UTF8.self), raw: state.isRaw, context: context)
     }
 }
 

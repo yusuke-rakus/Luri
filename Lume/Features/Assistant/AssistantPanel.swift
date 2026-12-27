@@ -6,9 +6,10 @@ struct AssistantPanel: View {
     let store: EditorStore
     @Bindable var chat: Conversation
     @FocusState private var focused: Bool
+    @ViewState private var confirmClear = false
     private var canSend: Bool {
         !store.dragging && !chat.busy && chat.proposal == nil &&
-        !chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        (!chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     var body: some View {
@@ -18,28 +19,45 @@ struct AssistantPanel: View {
                 Spacer()
                 if chat.busy {
                     ProgressView().controlSize(.small)
-                    Text(chat.receiving ? "回答を確認中" : "調整を検討中")
+                    Text((chat.receiving ? "回答を確認中" : "調整を検討中")).monospacedDigit()
                     Button("停止") { chat.stop() }
                 }
-                Button("閉じる", systemImage: "xmark") { editor.showAssistant = false }
-                    .labelStyle(.iconOnly).buttonStyle(.plain)
+                if !chat.messages.isEmpty {
+                    Button("会話履歴を削除", systemImage: "trash") { confirmClear = true }
+                        .labelStyle(.iconOnly).buttonStyle(IconButtonStyle()).disabled(chat.busy)
+                        .help("この写真の会話履歴を削除")
+                        .alert("この写真の会話履歴を削除しますか？", isPresented: $confirmClear) {
+                            Button("キャンセル", role: .cancel) {}
+                            Button("削除", role: .destructive) { chat.clearHistory() }
+                        } message: {
+                            Text("「\(store.photo.name)」の会話は元に戻せません。写真と現像設定は残ります。")
+                        }
+                }
+                Button("閉じる", systemImage: "xmark") {
+                    withAnimation(.snappy(duration: 0.25)) {
+                        editor.showAssistant = false
+                    }
+                }
+                    .labelStyle(.iconOnly).buttonStyle(IconButtonStyle())
             }.font(.callout)
+            if let error = chat.storageError {
+                HStack {
+                    Text(error).font(.callout).foregroundStyle(.secondary)
+                    if chat.canRetrySave { Button("保存を再試行", action: chat.savePending) }
+                }
+            }
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 8) {
-                        if !editor.disclosed {
-                            Text("送信すると、指示・縮小した現像画像・有効な補正値・必要に応じた明るさの集計を Codex 経由で OpenAI に送ります。原本やファイル名は送りません。")
-                                .foregroundStyle(.secondary)
-                        }
+                    LazyVStack(alignment: .leading, spacing: 8) {
                         ForEach(chat.messages) { message in
                             Text(verbatim: message.text)
                                 .textSelection(.enabled)
-                                .padding(.horizontal, message.user ? 10 : 0)
-                                .padding(.vertical, message.user ? 6 : 0)
+                                .padding(.horizontal, message.role == .user ? 10 : 0)
+                                .padding(.vertical, message.role == .user ? 6 : 0)
                                 .background {
-                                    if message.user { RoundedRectangle(cornerRadius: 12).fill(.quaternary) }
+                                    if message.role == .user { RoundedRectangle(cornerRadius: 12).fill(.quaternary) }
                                 }
-                                .frame(maxWidth: .infinity, alignment: message.user ? .trailing : .leading)
+                                .frame(maxWidth: .infinity, alignment: message.role == .user ? .trailing : .leading)
                             if let layer = message.layer, layer == store.undoLayer {
                                 Button("元に戻す") { focused = false; editor.history(redo: false) }.disabled(store.dragging)
                             }
@@ -55,6 +73,10 @@ struct AssistantPanel: View {
                 .onChange(of: chat.messages.count) { proxy.scrollTo("bottom") }
                 .onChange(of: chat.error) { proxy.scrollTo("bottom") }
                 .onChange(of: chat.proposal != nil) { proxy.scrollTo("bottom") }
+            }
+            if !editor.disclosed {
+                Text("送信時に指示・縮小画像・有効な補正値・必要な明るさの集計を Codex 経由で OpenAI に送ります。新しいスレッドには直近3往復まで添えます。")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             HStack(alignment: .bottom) {
                 TextField("写真の調整を依頼…", text: $chat.draft, axis: .vertical)
@@ -85,7 +107,6 @@ struct AssistantPanel: View {
 
     @ViewBuilder private func conflict(_ reply: AssistantReply) -> some View {
         Text("送信後に編集されました").fontWeight(.medium)
-        Text(verbatim: reply.message)
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading) {
                 Text("現在の設定").foregroundStyle(.secondary)
@@ -101,10 +122,7 @@ struct AssistantPanel: View {
         }
         HStack {
             Button("適用") { chat.apply(reply, editor: editor, store: store) }.disabled(store.dragging)
-            Button("見送る") {
-                chat.proposal = nil
-                chat.messages.append(.init(text: "提案を見送りました。"))
-            }
+            Button("見送る", action: chat.declineProposal)
         }
     }
 }
