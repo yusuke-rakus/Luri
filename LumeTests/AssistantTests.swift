@@ -187,7 +187,8 @@ private final class Peer: CodexTransport {
 @Test func assistantInterrupt() async throws {
     let peer = Peer(isolated: true, hooked: false, acceptsTurn: true)
     let client = CodexClient { peer }
-    let request = AssistantRequest(jpeg: Data(), text: "test", raw: false)
+    let request = AssistantRequest(jpeg: Data(), text: "{}", raw: false,
+                                   context: [["user": "prior-input", "assistant": "prior-answer"]])
     let id = UUID()
     func count(_ method: String) -> Int {
         peer.sent.withLock { packets in
@@ -210,5 +211,16 @@ private final class Peer: CodexTransport {
         #expect(count("turn/interrupt") == index)
     }
     #expect(count("thread/start") == 1)
+    let packets = peer.sent.withLock { $0 }
+    let turns = try packets.compactMap { data -> String? in
+        let packet = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        guard packet?["method"] as? String == "turn/start",
+              let params = packet?["params"] as? [String: Any],
+              let input = params["input"] as? [[String: Any]] else { return nil }
+        return input.first?["text"] as? String
+    }
+    #expect(turns.count == 2)
+    #expect(turns.first?.contains("prior-input") == true)
+    #expect(turns.last == "{}")
     await client.shutdown()
 }

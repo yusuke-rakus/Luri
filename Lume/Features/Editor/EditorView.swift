@@ -284,7 +284,11 @@ struct EditorView: View {
                     Text(editor.viewport.scale(size, in: editor.pixels), format: .percent.precision(.fractionLength(0)))
                         .monospacedDigit().foregroundStyle(.secondary).frame(minWidth: 48)
                     if editor.store != nil {
-                        Button { editor.showAssistant.toggle() } label: {
+                        Button {
+                            withAnimation(.snappy(duration: 0.25)) {
+                                editor.showAssistant.toggle()
+                            }
+                        } label: {
                             ViewThatFits {
                                 Label("AI に相談", systemImage: "sparkles").labelStyle(.titleAndIcon).fixedSize()
                                 Image(systemName: "sparkles")
@@ -302,19 +306,23 @@ struct EditorView: View {
                 if editor.showAssistant, let chat = editor.chat, let store = editor.store {
                     let limit = max(155, availableHeight - 160)
                     let height = min(panelHeight, limit)
-                    ZStack {
-                        Divider()
-                        Capsule().fill(.secondary).frame(width: 36, height: 3)
-                    }.frame(height: 12).contentShape(Rectangle())
-                    .gesture(DragGesture(coordinateSpace: .global).onChanged { drag in
-                        if dragStart == nil { dragStart = height }
-                        panelHeight = min(limit, max(155, (dragStart ?? height) - drag.translation.height))
-                    }.onEnded { _ in dragStart = nil })
-                    AssistantPanel(editor: editor, store: store, chat: chat)
-                        .id(chat.id).frame(height: height)
+                    VStack(spacing: 0) {
+                        ZStack {
+                            Divider()
+                            Capsule().fill(.secondary).frame(width: 36, height: 3)
+                        }.frame(height: 12).contentShape(Rectangle())
+                        .gesture(DragGesture(coordinateSpace: .global).onChanged { drag in
+                            if dragStart == nil { dragStart = height }
+                            panelHeight = min(limit, max(155, (dragStart ?? height) - drag.translation.height))
+                        }.onEnded { _ in dragStart = nil })
+                        AssistantPanel(editor: editor, store: store, chat: chat)
+                            .id(chat.id).frame(height: height)
+                    }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
-        }.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { availableHeight = $0 }
+        }.clipped()
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { availableHeight = $0 }
         .background {
             if let bg = appearance.backgroundColor(for: colorScheme) {
                 bg

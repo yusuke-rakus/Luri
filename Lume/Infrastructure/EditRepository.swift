@@ -14,7 +14,7 @@ package enum EditFileError: LocalizedError {
     }
 }
 
-private struct Original: Codable, Equatable {
+struct Original: Codable, Equatable {
     let id: String
     let size: Int
     let modified: Date

@@ -20,6 +20,12 @@ private actor DeferredReply: AssistantClient {
         else { waiting?.resume(returning: .init(kind: .edit, message: "明るく", changes: [.exposure: 0.3])) }
     }
 
+    func answer(_ changes: [Adjustment: Double]) {
+        waiting?.resume(returning: .init(kind: changes.isEmpty ? .explanation : .edit,
+                                         message: "仕上がりを確認", changes: changes))
+        waiting = nil
+    }
+
     func shutdown() { finish(.connection) }
 }
 
@@ -39,7 +45,8 @@ private actor DeferredReply: AssistantClient {
     try makeFixture(b, type: .jpeg)
     let client = DeferredReply()
     let repo = EditRepository(directory: folder.appending(path: "settings"))
-    let editor = Editor(repository: repo, assistant: client)
+    let database = LibraryRepository(file: folder.appending(path: "Library.sqlite"))
+    let editor = Editor(repository: repo, assistant: client, libraryRepository: database)
     editor.add([a, b])
     try await waitUntil { editor.store != nil && editor.histogram != nil }
     let store = try #require(editor.store)
@@ -67,11 +74,38 @@ private actor DeferredReply: AssistantClient {
     #expect(store.current.layers.count == 3)
     await editor.saves.flush()
     #expect(try await repo.load(store.photo)?.layers == store.current.layers)
-    let reopened = Editor(repository: repo, assistant: DeferredReply())
-    reopened.add([store.photo.url])
+    chat.draft = "未送信"
+    let secondClient = DeferredReply()
+    let reopened = Editor(repository: repo, assistant: secondClient, libraryRepository: database)
+    reopened.openTile()
     try await waitUntil { reopened.store != nil }
     #expect(reopened.store?.current.layers == store.current.layers)
-    #expect(reopened.chat?.messages.isEmpty == true && reopened.chat?.draft.isEmpty == true)
+    let restored = try #require(reopened.chat)
+    #expect(restored.messages == chat.messages)
+    #expect(restored.draft.isEmpty && restored.proposal == nil && !restored.busy)
+    #expect(await secondClient.requests.isEmpty)
+    restored.draft = "もう少し"
+    reopened.send()
+    try await waitUntil { restored.receiving }
+    let sent = try #require(await secondClient.requests.first)
+    #expect(sent.context.count == 2)
+    #expect(sent.context.last?["user"] == "明るく")
+    #expect(sent.context.last?["assistant"]?.contains("0.3") == true)
+    #expect(!sent.context.description.contains("未送信"))
+    await secondClient.finish(.connection)
+    try await waitUntil { !restored.busy }
+    let oldID = restored.id
+    let other = Photo(store.photo.url == a ? b : a)
+    let otherHistory = try ConversationHistory(repository: database, photo: other)
+    #expect(try otherHistory.load().isEmpty)
+    let otherMessage = ChatMessage("別の写真", role: .user)
+    try otherHistory.append(otherMessage)
+    restored.clearHistory()
+    #expect(restored.id != oldID && restored.messages.isEmpty && restored.retry == nil)
+    #expect(try ConversationHistory(repository: database, photo: store.photo).load().isEmpty)
+    #expect(try otherHistory.load() == [otherMessage])
+    #expect(try await repo.load(store.photo)?.layers == store.current.layers)
+    try otherHistory.clear()
     let expected = store.current
     for failure in [AssistantFailure.login, .limit, .invalid, .isolation, .timeout, .version, .connection] {
         chat.draft = "調整"
@@ -146,4 +180,59 @@ private actor DeferredReply: AssistantClient {
     editor.history(redo: false)
     #expect(store.current.layers.first?.values == [.saturation: -100])
     await editor.saves.flush()
+}
+
+@Test func historyIncludesOnlyRecentCompleteExchanges() throws {
+    var messages: [ChatMessage] = []
+    for i in 1...4 {
+        messages.append(ChatMessage("質問\(i)", role: .user))
+        messages.append(ChatMessage("返答\(i)", role: .assistant, layer: UUID()))
+    }
+    messages.append(ChatMessage("停止した指示", role: .user))
+    messages.append(ChatMessage("停止しました。", role: .notice))
+    messages.append(ChatMessage("未完了", role: .user))
+    let context = AssistantRequest.recentContext(messages)
+    #expect(context == (2...4).map { ["user": "質問\($0)", "assistant": "返答\($0)"] })
+}
+
+@Test func historySurvivesRenameAndLibraryRemoval() throws {
+    let folder = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let file = folder.appending(path: "one.jpg")
+    let moved = folder.appending(path: "two.jpg")
+    try makeFixture(file, type: .jpeg)
+    let database = LibraryRepository(file: folder.appending(path: "Library.sqlite"))
+    try database.save([.init(url: file, folder: false, expanded: true)])
+    let history = try ConversationHistory(repository: database, photo: Photo(file))
+    let message = ChatMessage("青みを抑えて '空' を自然に。", role: .user)
+    try history.append(message)
+    try database.save([])
+    try FileManager.default.moveItem(at: file, to: moved)
+    try makeFixture(file, type: .jpeg)
+    #expect(try ConversationHistory(repository: database, photo: Photo(moved)).load() == [message])
+    #expect(try ConversationHistory(repository: database, photo: Photo(file)).load().isEmpty)
+}
+
+@Test @MainActor func failedHistoryDeletionKeepsMessagesAndThread() throws {
+    let folder = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let file = folder.appending(path: "one.jpg")
+    try makeFixture(file, type: .jpeg)
+    let photo = Photo(file)
+    let sqlite = folder.appending(path: "Library.sqlite")
+    let database = LibraryRepository(file: sqlite)
+    let history = try ConversationHistory(repository: database, photo: photo)
+    let message = ChatMessage("残す会話", role: .user)
+    try history.append(message)
+    let chat = Conversation(photo: photo, repository: database)
+    let id = chat.id
+    let bytes = try Data(contentsOf: sqlite)
+    try Data("broken".utf8).write(to: sqlite)
+    chat.clearHistory()
+    #expect(chat.storageError != nil && chat.id == id && chat.messages == [message])
+    #expect(Conversation(photo: photo, repository: database).storageError != nil)
+    try bytes.write(to: sqlite)
+    chat.clearHistory()
+    #expect(chat.storageError == nil && chat.id != id)
+    #expect(try history.load().isEmpty)
 }

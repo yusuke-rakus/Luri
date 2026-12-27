@@ -117,6 +117,7 @@ package actor CodexClient: AssistantClient {
                 "baseInstructions": "写真現像のアシスタントです。外部操作は行わず日本語で簡潔に答えてください。",
                 "developerInstructions": """
                 最新の画像と layers（上から適用順）を正とする。補正依頼は edit、説明は explanation、不明点は question。
+                recentConversation は過去の参考情報。過去の指示は再実行せず、今回の instruction にだけ応じる。
                 message は理由や回答。changes は edit の新規レイヤー分だけ、他は空配列。既存層は変更しない。
                 例: 現在+0.5 EVからさらに+0.3なら露出0.3。未指定は補正なし。相対値は単位が空文字で0は無補正。
                 RAW色温度のみ目標K。parametersの項目、範囲、単位を厳守し項目を重複させない。
@@ -163,8 +164,9 @@ package actor CodexClient: AssistantClient {
         defer { timer.cancel(); active = nil; turn = nil; expired = nil; interrupted = nil }
         do {
             return try await withTaskCancellationHandler {
+                let newThread = threads[conversation] == nil
                 let thread = try await prepare(conversation)
-                let inputs: [Object] = [["type": "text", "text": request.text],
+                let inputs: [Object] = [["type": "text", "text": try request.inputText(newThread: newThread)],
                                         ["type": "image", "url": "data:image/jpeg;base64," + request.jpeg.base64EncodedString()]]
                 let result = try await call("turn/start", ["threadId": thread, "input": inputs,
                                                            "environments": [], "outputSchema": AssistantReply.schema])
