@@ -1,5 +1,5 @@
 # Sourced only by the install action.
-name="Lume Local Signing"
+name="LURI Local Signing"
 keychain="$HOME/Library/Keychains/login.keychain-db"
 
 fingerprints() {
@@ -9,7 +9,7 @@ fingerprints() {
 
 create_identity() (
   umask 077
-  work=$(mktemp -d "${TMPDIR:-/tmp}/lume-sign.XXXXXXXX")
+  work=$(mktemp -d "${TMPDIR:-/tmp}/luri-sign.XXXXXXXX")
   trap 'rm -rf -- "$work"' EXIT
   cat > "$work/openssl.cnf" <<CONFIG
 [req]
@@ -41,7 +41,7 @@ if [[ -z "$identity" && "$token" == new ]]; then
   create_identity
   identity=$(fingerprints)
 fi
-[[ "$identity" =~ ^[[:xdigit:]]{40}$ ]] || { echo "Lume 専用証明書がないか、重複しています。" >&2; exit 1; }
+[[ "$identity" =~ ^[[:xdigit:]]{40}$ ]] || { echo "LURI 専用証明書がないか、重複しています。" >&2; exit 1; }
 requirement="identifier \"$identifier\" and certificate leaf = H\"$identity\""
 requirement=$(/usr/bin/csreq -r="$requirement" -t)
 if [[ "$token" != new ]]; then verify "$target"; fi

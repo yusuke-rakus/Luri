@@ -1,4 +1,4 @@
-# Lume
+# LURI
 
 個人用の macOS 写真現像アプリ。JPEG・HEIF/HEIC・macOS が対応する RAW を開き、レイヤーを重ねて明るさや色を調整できます。[編集履歴・自動保存・原寸 JPEG 書き出し](docs/phase-03-persistence-export.md)と[Codex による対話型現像](docs/phase-04-assistant.md)に対応した開発版です。
 
@@ -15,10 +15,10 @@ mise run dev
 | コマンド | 用途 |
 | --- | --- |
 | `mise run dev` | 開発版をビルドして起動。更新時は起動中の開発版を終了してから実行 |
-| `mise run build` | 開発版を `.build/Lume.app` に作成 |
+| `mise run build` | 開発版を `.build/LURI.app` に作成 |
 | `mise run check` | 機能テスト、スクリプトの構文と型の確認、開発版のビルドと署名検証 |
 
-実写 RAW のテストは `LUME_TEST_ARW=/path/to/photo.ARW mise run check` で追加できます。非対応 RAW からの復帰は、現像できない実写を `LUME_TEST_UNSUPPORTED_RAW=/path/to/photo.X3F` に指定します。指定のないテストはスキップします。
+実写 RAW のテストは `LURI_TEST_ARW=/path/to/photo.ARW mise run check` で追加できます。非対応 RAW からの復帰は、現像できない実写を `LURI_TEST_UNSUPPORTED_RAW=/path/to/photo.X3F` に指定します。指定のないテストはスキップします。
 
 ### 描画・書き出し・AI の計測
 
@@ -26,7 +26,7 @@ mise run dev
 
 ~~~sh
 mise run build
-LUME_MEASURE=1 .build/Lume.app/Contents/MacOS/Lume
+LURI_MEASURE=1 .build/LURI.app/Contents/MacOS/LURI
 ~~~
 
 同じ写真で露出を約 3 秒間動かし続けます。1 層と 10 層で先頭・末尾を比較してください。標準出力の `drag` は編集入力から Metal の実表示までの ms、前回との間隔（frameMs）、そのドラッグの最初の表示からの平均 fps を示します。同じ結果の再描画は除きます。入力を止めた時間も間隔に含むため、低頻度の入力や録画中の値は分けて扱います。
@@ -54,7 +54,7 @@ LUME_MEASURE=1 .build/Lume.app/Contents/MacOS/Lume
 
 **参考画像を使う**　「AI に相談」のクリップから画像ファイルを選ぶか、画像またはWebページのHTTPSリンクを入力して「読み込む」を押します。ページの場合は候補を選び、プレビューを確認して「添付」します。通常の送信と「自動現像」のどちらでも使えます。指示が空欄なら見本の色合い・明暗・雰囲気に近づけます。
 
-リンクの読み込み時は Lume が指定先に接続します。ログインや JavaScript が必要なページで画像が見つからない場合は、画像URLかファイルを指定してください。送信1件につき1枚、画像は32 MB、ページは2 MBまでです。
+リンクの読み込み時は LURI が指定先に接続します。ログインや JavaScript が必要なページで画像が見つからない場合は、画像URLかファイルを指定してください。送信1件につき1枚、画像は32 MB、ページは2 MBまでです。
 
 「AI に相談」で仕上がりの希望を入力し、「自動現像」を押します。空欄なら AI が目標を決めます。分析と補正後の再評価を行い、最終結果を1枚の AI レイヤーとして自動適用します。⌘Z でまとめて取り消せます。途中で手動編集した場合は、提案を確認してから適用できます。
 
@@ -62,7 +62,7 @@ LUME_MEASURE=1 .build/Lume.app/Contents/MacOS/Lume
 
 Apple Silicon の Homebrew 版 Codex CLI `0.180.0` と ChatGPT ログイン（`codex login`）を使用します。API キーは不要です。検証済みの版・認証・隔離を確認できない場合は AI のみ利用できません。接続を復旧してから会話内の「再試行」で最新の写真を送れます。
 
-通常のテストは外部送信を行いません。`LUME_TEST_CODEX=1 mise run check` では合成した赤い画像とテスト指示を Codex に送り、2 回の応答を検証します。
+通常のテストは外部送信を行いません。`LURI_TEST_CODEX=1 mise run check` では合成した赤い画像とテスト指示を Codex に送り、2 回の応答を検証します。
 
 ## データの扱い
 
@@ -72,16 +72,18 @@ Apple Silicon の Homebrew 版 Codex CLI `0.180.0` と ChatGPT ログイン（`c
 
 「AI に相談」の会話履歴と送信した参考画像（長辺最大768px）は写真ごとに下記の `Library.sqlite` に保存し、手動で削除するまで保持します。添付元のURL・ファイル名・ページ本文は画像に添えて送信・保存しません。履歴の縮小画像をクリックすると再添付できます。写真を一覧から外しても会話は残ります。チャット右上のごみ箱からその写真の履歴と参考画像をまとめて削除できます。写真と現像設定は残ります。下書きは終了時に破棄します。
 
-登録したフォルダと個別に開いた写真のパス、グループの順序と開閉状態を `~/Library/Application Support/com.yusukematsumoto.lume.dev/Library.sqlite` に保存します。個人版は `.dev` を除いた別の場所です。起動時にフォルダ直下を読み直し、先頭グループの一覧を表示します。移動などで開けない場合、フォルダは「選び直す」、個別写真は警告行の「…」から再指定できます。一覧から外すまで参照を保持します。
+登録したフォルダと個別に開いた写真のパス、グループの順序と開閉状態を `~/Library/Application Support/com.yusukematsumoto.luri.dev/Library.sqlite` に保存します。個人版は `.dev` を除いた別の場所です。起動時にフォルダ直下を読み直し、先頭グループの一覧を表示します。移動などで開けない場合、フォルダは「選び直す」、個別写真は警告行の「…」から再指定できます。一覧から外すまで参照を保持します。
 
-編集設定は `~/Library/Application Support/com.yusukematsumoto.lume.dev/Edits/` に写真ごとの JSON で残ります。個人版は `.dev` を除いた別の場所です。原本のパス・識別情報・内容のハッシュ、レイヤー設定、切り抜き範囲を含み、写真本体と取り消し履歴は含みません。保存に失敗したら警告の「再試行」を使ってください。
+編集設定は `~/Library/Application Support/com.yusukematsumoto.luri.dev/Edits/` に写真ごとの JSON で残ります。個人版は `.dev` を除いた別の場所です。原本のパス・識別情報・内容のハッシュ、レイヤー設定、切り抜き範囲を含み、写真本体と取り消し履歴は含みません。保存に失敗したら警告の「再試行」を使ってください。
 
 <details>
 <summary>個人用インストール版（固定署名）</summary>
 
-`mise run install` は初回に専用の証明書と秘密鍵をログインキーチェーンに作成し、標準で `/Applications/Lume.app` に配置します。更新も同じコマンドです。起動は `mise run start`。開発版とは設定を分けています。配置先の変更、鍵の扱いと更新条件は[インストールと更新](docs/phase-01-installation.md)を参照してください。
+改名前のアプリとは別のアプリとして新規導入します。旧版の写真一覧、編集設定、会話、署名鍵は LURI に自動移行しません。
 
-アプリアイコンを変更するときは、[Resources/LumeIcon.png](Resources/LumeIcon.png) を 1024 × 1024 px の PNG に置き換え、起動中の Lume を終了してから `mise run install` を実行します。ビルド時に各サイズの `.icns` が自動生成されます。開発版にも同じ画像を使います。
+`mise run install` は初回に専用の証明書と秘密鍵をログインキーチェーンに作成し、標準で `/Applications/LURI.app` に配置します。更新も同じコマンドです。起動は `mise run start`。開発版とは設定を分けています。配置先の変更、鍵の扱いと更新条件は[インストールと更新](docs/phase-01-installation.md)を参照してください。
+
+アプリアイコンを変更するときは、[Resources/LURIIcon.png](Resources/LURIIcon.png) を 1024 × 1024 px の PNG に置き換え、起動中の LURI を終了してから `mise run install` を実行します。ビルド時に各サイズの `.icns` が自動生成されます。開発版にも同じ画像を使います。
 
 </details>
 

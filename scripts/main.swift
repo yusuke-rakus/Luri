@@ -22,7 +22,7 @@ let matching = exists && (info.st_mode & S_IFMT) == S_IFDIR && Bundle(path: targ
 let decision = UpdatePolicy.action(exists: exists, isMatchingBundle: matching, running: running,
                                    expected: expected.isEmpty ? nil : expected, current: token)
 guard decision != .refuse else {
-    fail(running ? "Lume を終了してから再実行してください。" : "同名の別アプリ、リンク、または配置先の変更を検出しました。")
+    fail(running ? "LURI を終了してから再実行してください。" : "同名の別アプリ、リンク、または配置先の変更を検出しました。")
 }
 if expected.isEmpty { print(token); exit(0) }
 guard Bundle(path: source)?.bundleIdentifier == identifier else { fail("新版の Bundle ID が一致しません。") }

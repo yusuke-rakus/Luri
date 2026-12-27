@@ -15,7 +15,7 @@ guard let source = CGImageSourceCreateWithURL(input as CFURL, nil),
       CGImageSourceGetType(source) == UTType.png.identifier as CFString,
       let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
       image.width == 1024, image.height == 1024 else {
-    fail("Resources/LumeIcon.png には 1024 × 1024 px の PNG を指定してください。")
+    fail("Resources/LURIIcon.png には 1024 × 1024 px の PNG を指定してください。")
 }
 
 func uint32(_ value: Int) -> Data {

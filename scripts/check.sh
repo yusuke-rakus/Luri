@@ -12,5 +12,5 @@ else
   swift test
 fi
 for script in scripts/*.sh; do bash -n "$script"; done
-swiftc -typecheck Lume/Infrastructure/UpdatePolicy.swift scripts/main.swift
+swiftc -typecheck LURI/Infrastructure/UpdatePolicy.swift scripts/main.swift
 bash scripts/bundle.sh build

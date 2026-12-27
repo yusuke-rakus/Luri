@@ -2,13 +2,13 @@
 import PackageDescription
 
 let package = Package(
-    name: "Lume",
+    name: "LURI",
     platforms: [.macOS(.v26)],
-    products: [.executable(name: "Lume", targets: ["Lume"])],
+    products: [.executable(name: "LURI", targets: ["LURI"])],
     targets: [
-        .target(name: "LumeCore", path: "Lume", exclude: ["App", "Features"]),
-        .executableTarget(name: "Lume", dependencies: ["LumeCore"], path: "Lume",
+        .target(name: "LURICore", path: "LURI", exclude: ["App", "Features"]),
+        .executableTarget(name: "LURI", dependencies: ["LURICore"], path: "LURI",
                           exclude: ["AI", "Domain", "Imaging", "Infrastructure", "App/Info.plist"]),
-        .testTarget(name: "LumeTests", dependencies: ["LumeCore", "Lume"], path: "LumeTests"),
+        .testTarget(name: "LURITests", dependencies: ["LURICore", "LURI"], path: "LURITests"),
     ]
 )

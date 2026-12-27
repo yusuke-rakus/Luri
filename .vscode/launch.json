@@ -4,21 +4,21 @@
       "type": "swift",
       "request": "launch",
       "args": [],
-      "cwd": "${workspaceFolder:lume}",
-      "name": "Debug Lume",
-      "target": "Lume",
+      "cwd": "${workspaceFolder}",
+      "name": "Debug LURI",
+      "target": "LURI",
       "configuration": "debug",
-      "preLaunchTask": "swift: Build Debug Lume"
+      "preLaunchTask": "swift: Build Debug LURI"
     },
     {
       "type": "swift",
       "request": "launch",
       "args": [],
-      "cwd": "${workspaceFolder:lume}",
-      "name": "Release Lume",
-      "target": "Lume",
+      "cwd": "${workspaceFolder}",
+      "name": "Release LURI",
+      "target": "LURI",
       "configuration": "release",
-      "preLaunchTask": "swift: Build Release Lume"
+      "preLaunchTask": "swift: Build Release LURI"
     }
   ]
 }
