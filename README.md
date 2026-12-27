@@ -14,9 +14,11 @@ mise run dev
 
 | コマンド | 用途 |
 | --- | --- |
-| `mise run dev` | 開発版をビルドして起動。更新時は起動中の開発版を終了してから実行 |
+| `mise run dev` | 開発版を起動し、ファイルの変更で再ビルド・再起動 |
 | `mise run build` | 開発版を `.build/LURI.app` に作成 |
 | `mise run check` | 機能テスト、スクリプトの構文と型の確認、開発版のビルドと署名検証 |
+
+`mise run dev` はアプリのソース・リソース、`Package.swift`、バンドル作成スクリプトを監視します。ビルドが成功すると、起動中の開発版を通常終了してから最新版をバックグラウンドで起動します。ビルドに失敗した場合は、起動中のアプリを開いたまま次の変更を待ちます。ターミナルで `Ctrl+C` を押すと監視が止まります。
 
 実写 RAW のテストは `LURI_TEST_ARW=/path/to/photo.ARW mise run check` で追加できます。非対応 RAW からの復帰は、現像できない実写を `LURI_TEST_UNSUPPORTED_RAW=/path/to/photo.X3F` に指定します。指定のないテストはスキップします。
 
