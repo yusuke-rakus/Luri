@@ -182,6 +182,7 @@ final class Editor {
     }
 
     var viewport = Viewport()
+    private(set) var viewportAnimationID: UInt64 = 0
     var pixels = CGSize.zero
     var loading = false
     var failure: String?
@@ -426,7 +427,7 @@ final class Editor {
         selectionTime = CACurrentMediaTime()
         let ticket = library.select(photo)
         cursor = .photo(photo.id)
-        if !preserveZoom { fit() }
+        if !preserveZoom { fit(animated: false) }
         frame = nil
         failure = nil
         loading = true
@@ -531,14 +532,21 @@ final class Editor {
         }
     }
 
-    func fit() { viewport = Viewport() }
-    func step(_ factor: CGFloat) {
-        guard crop == nil, let displaySize else { return }
-        zoom(viewport.scale(displaySize, in: pixels) * factor)
+    func fit(animated: Bool = true) {
+        let next = Viewport()
+        guard next != viewport else { return }
+        viewport = next
+        if animated { viewportAnimationID &+= 1 }
     }
-    func zoom(_ value: CGFloat, at point: CGPoint? = nil) {
+    func step(_ factor: CGFloat, animated: Bool = true) {
+        guard crop == nil, let displaySize else { return }
+        zoom(viewport.scale(displaySize, in: pixels) * factor, animated: animated)
+    }
+    func zoom(_ value: CGFloat, at point: CGPoint? = nil, animated: Bool = true) {
         guard crop == nil, let displaySize, pixels.width > 0, pixels.height > 0 else { return }
+        let previous = viewport
         viewport.magnify(to: value, at: point ?? CGPoint(x: pixels.width / 2, y: pixels.height / 2),
                          image: displaySize, view: pixels)
+        if animated && viewport != previous { viewportAnimationID &+= 1 }
     }
 }
