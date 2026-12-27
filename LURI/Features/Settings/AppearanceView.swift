@@ -363,12 +363,15 @@ private struct ThemePicker: View {
             highlighted = nil
             isPresented = true
         } label: {
-            Text(appearance.theme.rawValue)
-                .frame(minWidth: 80)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(.quaternary.opacity(0.45), in: .rect(cornerRadius: 7))
-                .contentShape(Rectangle())
+            HStack(spacing: 8) {
+                preview(for: appearance.theme)
+                Text(appearance.theme.rawValue)
+            }
+            .frame(minWidth: 80)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(.quaternary.opacity(0.45), in: .rect(cornerRadius: 7))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("テーマ")
@@ -399,22 +402,13 @@ private struct ThemePicker: View {
     }
 
     private func option(_ theme: AppearanceTheme) -> some View {
-        let colors = theme.colors(isDark: isDark)
-        let accent = theme == .system ? Color(nsColor: .controlAccentColor) : colors.accent.swiftUIColor
-        let background = theme == .system ? Color(nsColor: .windowBackgroundColor) : colors.background.swiftUIColor
         let selected = appearance.theme == theme && !appearance.isCustom
 
         return Button {
             select(theme)
         } label: {
             HStack(spacing: 9) {
-                Text("Aa")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(accent)
-                    .frame(width: 24, height: 24)
-                    .background(background, in: Circle())
-                    .overlay(Circle().strokeBorder(.separator.opacity(0.6)))
-                    .accessibilityHidden(true)
+                preview(for: theme)
                 Text(theme.rawValue)
                 Spacer()
                 if selected {
@@ -433,6 +427,20 @@ private struct ThemePicker: View {
             if inside { highlighted = theme }
             else if highlighted == theme { highlighted = nil }
         }
+    }
+
+    private func preview(for theme: AppearanceTheme) -> some View {
+        let colors = theme.colors(isDark: isDark)
+        let accent = theme == .system ? Color(nsColor: .controlAccentColor) : colors.accent.swiftUIColor
+        let background = theme == .system ? Color(nsColor: .windowBackgroundColor) : colors.background.swiftUIColor
+
+        return Text("Aa")
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(accent)
+            .frame(width: 24, height: 24)
+            .background(background, in: Circle())
+            .overlay(Circle().strokeBorder(.separator.opacity(0.6)))
+            .accessibilityHidden(true)
     }
 
     private func select(_ theme: AppearanceTheme) {
