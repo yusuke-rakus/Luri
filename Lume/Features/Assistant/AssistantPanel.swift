@@ -19,7 +19,7 @@ struct AssistantPanel: View {
                 Spacer()
                 if chat.busy {
                     ProgressView().controlSize(.small)
-                    Text((chat.receiving ? "回答を確認中" : "調整を検討中")).monospacedDigit()
+                    Text(chat.agentProgress ?? (chat.receiving ? "回答を確認中" : "調整を検討中")).monospacedDigit()
                     Button("停止") { chat.stop() }
                 }
                 if !chat.messages.isEmpty {
@@ -75,7 +75,7 @@ struct AssistantPanel: View {
                 .onChange(of: chat.proposal != nil) { proxy.scrollTo("bottom") }
             }
             if !editor.disclosed {
-                Text("送信時に指示・縮小画像・有効な補正値・必要な明るさの集計を Codex 経由で OpenAI に送ります。新しいスレッドには直近3往復まで添えます。")
+                Text("送信時に指示・縮小画像・有効な補正値・必要な明るさの集計を Codex 経由で OpenAI に送ります。新しいスレッドには直近3往復まで添えます。自動現像は最大\(editor.agentLimit)回送信して結果を適用します。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             HStack(alignment: .bottom) {
@@ -95,6 +95,13 @@ struct AssistantPanel: View {
                     .onChange(of: focused) { _, value in editor.inputActive = value }
                     .onDisappear { editor.inputActive = false }
                     .padding(.vertical, 4)
+                Button("自動現像", systemImage: "wand.and.stars") {
+                    focused = false
+                    editor.send(automatic: true)
+                }
+                .buttonStyle(.bordered).controlSize(.small)
+                .disabled(store.dragging || chat.busy || chat.proposal != nil)
+                .help("入力した希望に合わせて最大\(editor.agentLimit)回、縮小画像を送って分析・再評価し、結果を適用します。空欄ならAIにおまかせ。")
                 Button("送信", systemImage: "arrow.up") { editor.send() }
                     .labelStyle(.iconOnly).buttonStyle(.borderedProminent).buttonBorderShape(.circle)
                     .disabled(!canSend).help("送信（Return）・改行（⇧Return）")

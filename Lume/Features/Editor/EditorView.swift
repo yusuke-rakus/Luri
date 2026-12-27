@@ -16,7 +16,7 @@ struct EditorView: View {
     var body: some View {
         Group {
             if editor.showSettings {
-                SettingsView(appearance: appearance) {
+                SettingsView(appearance: appearance, agentLimit: $editor.agentLimit) {
                     editor.showSettings = false
                 }
                 .navigationTitle("設定")

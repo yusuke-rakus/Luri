@@ -88,12 +88,14 @@ extension View {
 
 private enum SettingsCategory: String, CaseIterable, Identifiable {
     case appearance = "外観"
+    case agent = "AI 自動現像"
     var id: String { rawValue }
-    var icon: String { "sun.max" }
+    var icon: String { self == .appearance ? "sun.max" : "wand.and.stars" }
 }
 
 struct SettingsView: View {
     @Bindable var appearance: Appearance
+    @Binding var agentLimit: Int
     let onClose: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -121,6 +123,7 @@ struct SettingsView: View {
             Group {
                 switch category {
                 case .appearance: detail(isDark: isDark, activeColors: activeColors, accent: accent, bg: bg)
+                case .agent: agentSettings(isDark: isDark, bg: bg)
                 }
             }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -190,6 +193,28 @@ struct SettingsView: View {
             Spacer()
         }
         .padding(12)
+    }
+
+    private func agentSettings(isDark: Bool, bg: Color) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                Text("AI 自動現像").font(.title2.bold())
+                settingRow(title: "分析・再評価の上限", subtitle: "初回の分析を含む合計回数です。仕上がりが十分なら、上限に達する前に終了します。") {
+                    Picker("分析・再評価の上限", selection: $agentLimit) {
+                        ForEach(DevelopmentAgent.limits, id: \.self) { count in
+                            Text("\(count)回").tag(count)
+                        }
+                    }.labelsHidden().fixedSize()
+                }
+                .background(cardBackground(isDark: isDark, base: bg), in: .rect(cornerRadius: 12))
+                .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.separator.opacity(0.5)) }
+                Text("次の自動現像から適用されます。各回で縮小画像と現像値などを送信するため、回数が多いほど処理時間とAIの利用量が増えます。")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: 640, alignment: .leading)
+            .padding(.horizontal, 40).padding(.vertical, 32)
+            .frame(maxWidth: .infinity)
+        }
     }
 
     private func detail(isDark: Bool, activeColors: ThemeColors, accent: Color, bg: Color) -> some View {

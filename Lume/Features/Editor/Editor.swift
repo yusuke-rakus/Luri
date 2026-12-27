@@ -17,13 +17,21 @@ final class Editor {
         return conversations[store.photo.id]
     }
 
-    func send(retry: Bool = false) {
+    var agentLimit: Int {
+        didSet { defaults.set(agentLimit, forKey: "agentLimit") }
+    }
+
+    func send(retry: Bool = false, automatic: Bool = false) {
         guard crop == nil, let store, let chat, let renderer else { return }
         let stats = statsKey?.0 == store.photo.id && statsKey?.1 == store.current.revision ? histogram : nil
-        let text = retry ? chat.retry ?? "" : chat.draft
+        let auto = retry ? chat.retryAutomatic : automatic
+        var text = retry ? chat.retry ?? "" : chat.draft
+        if !retry && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if auto { text = DevelopmentAgent.defaultGoal }
+        }
         if !retry { chat.retry = nil }
         disclosed = true
-        chat.start(text, editor: self, store: store, renderer: renderer, histogram: stats, client: assistant)
+        chat.start(text, editor: self, store: store, renderer: renderer, histogram: stats, client: assistant, agentLimit: auto ? agentLimit : nil)
     }
     var exportTask: Task<Void, Never>?
     var exported: URL?
@@ -216,6 +224,8 @@ final class Editor {
         self.libraryRepository = libraryRepository
         saves = SaveQueue(repository)
         self.defaults = defaults
+        let limit = defaults.integer(forKey: "agentLimit")
+        agentLimit = DevelopmentAgent.limits.contains(limit) ? limit : DevelopmentAgent.defaultLimit
         tileSize = defaults.string(forKey: "tileSize").flatMap(TileSize.init) ?? .medium
         if let libraryRepository { restoreLibrary(from: libraryRepository) }
     }

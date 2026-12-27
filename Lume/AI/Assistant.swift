@@ -79,7 +79,8 @@ package struct AssistantRequest: Sendable {
     // Only pixels and the allowlisted values below cross the transport boundary.
     @concurrent
     package static func make(image: CIImage, state: Development, histogram: Histogram?,
-                             instruction: String, context: [[String: String]] = []) async throws -> Self {
+                             instruction: String, context: [[String: String]] = [],
+                             agent: DevelopmentAgent? = nil) async throws -> Self {
         try Task.checkCancellation()
         let scale = min(1, 1536 / max(image.extent.width, image.extent.height))
         let resized = image.transformed(by: .init(scaleX: scale, y: scale), highQualityDownsample: true)
@@ -104,10 +105,13 @@ package struct AssistantRequest: Sendable {
             Dictionary(uniqueKeysWithValues: layer.values.map { ($0.key.rawValue, $0.value) })
         }
         var payload: [String: Any] = ["instruction": instruction, "layers": layers, "parameters": specs]
+        if let agent {
+            payload["autoDevelop"] = ["pass": agent.pass, "limit": agent.limit]
+        }
         if let kelvin = state.initialKelvin { payload["initialKelvin"] = kelvin }
         let tone = ["明", "暗", "露出", "光", "階調", "白", "黒", "影", "ハイライト", "シャドウ", "コントラスト",
                     "ヒストグラム", "bright", "dark", "exposure", "light", "shadow", "contrast", "tone", "histogram", "clip"]
-        if let h = histogram, !h.quick, h.count > 0, tone.contains(where: instruction.lowercased().contains) {
+        if let h = histogram, !h.quick, h.count > 0, agent != nil || tone.contains(where: instruction.lowercased().contains) {
             payload["histogram"] = ["red": h.red, "green": h.green, "blue": h.blue,
                                     "blackPercent": 100 * Double(h.blacks) / Double(h.count),
                                     "whitePercent": 100 * Double(h.whites) / Double(h.count)] as [String: Any]

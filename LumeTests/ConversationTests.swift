@@ -236,3 +236,100 @@ private actor DeferredReply: AssistantClient {
     #expect(chat.storageError == nil && chat.id != id)
     #expect(try history.load().isEmpty)
 }
+
+@Test @MainActor func agentRendersReviewsAndCommitsOnce() async throws {
+    let dir = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let file = dir.appending(path: "photo.jpg")
+    try makeFixture(file, type: .jpeg)
+    let suite = UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let client = DeferredReply()
+    let repo = EditRepository(directory: dir.appending(path: "edits"))
+    let editor = Editor(defaults: defaults, repository: repo, assistant: client)
+    #expect(editor.agentLimit == 3)
+    editor.agentLimit = 2
+    #expect(Editor(defaults: defaults).agentLimit == 2)
+    editor.add([file])
+    try await waitUntil { editor.store != nil }
+    let store = try #require(editor.store)
+    let chat = try #require(editor.chat)
+    let initial = store.current
+    editor.send(automatic: true)
+    try await waitUntil { await client.requests.count == 1 }
+    editor.agentLimit = 5
+    await client.answer([.exposure: -1])
+    try await waitUntil { await client.requests.count == 2 }
+    #expect(store.current == initial && !store.canUndo)
+    let requests = await client.requests
+    #expect(requests[0].jpeg != requests[1].jpeg)
+    let inputs = try requests.map { try #require(JSONSerialization.jsonObject(with: Data($0.text.utf8)) as? [String: Any]) }
+    #expect(inputs[0]["instruction"] as? String == DevelopmentAgent.defaultGoal)
+    #expect(inputs[1]["autoDevelop"] as? [String: Int] == ["pass": 2, "limit": 2])
+    #expect((inputs[1]["layers"] as? [[String: Double]])?.last == ["露出": -1])
+    let before = try #require(inputs[0]["histogram"] as? [String: Any])
+    let after = try #require(inputs[1]["histogram"] as? [String: Any])
+    #expect(before["red"] as? [Int] != after["red"] as? [Int])
+    await client.answer([.exposure: -0.7, .contrast: 5])
+    try await waitUntil { !chat.busy }
+    #expect(await client.requests.count == 2)
+    #expect(store.current.layers.count == initial.layers.count + 1)
+    #expect(store.current.layers.last?.values == [.exposure: -0.7, .contrast: 5])
+    #expect(chat.messages.count == 2 && chat.messages.last?.layer == store.selected)
+    await editor.saves.flush()
+    #expect(try await repo.load(store.photo)?.layers == store.current.layers)
+    editor.history(redo: false)
+    #expect(store.current.layers == initial.layers && !store.canUndo)
+    await editor.saves.flush()
+}
+
+@Test @MainActor func agentStopsAndHandlesConflict() async throws {
+    let dir = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let file = dir.appending(path: "photo.jpg")
+    try makeFixture(file, type: .jpeg)
+    let client = DeferredReply()
+    let editor = Editor(repository: EditRepository(directory: dir.appending(path: "edits")), assistant: client)
+    editor.add([file])
+    try await waitUntil { editor.store != nil }
+    let store = try #require(editor.store)
+    let chat = try #require(editor.chat)
+    let initial = store.current
+    for pass in 0..<3 {
+        chat.draft = "落ち着いたトーンで"
+        editor.send(automatic: true)
+        try await waitUntil { await client.requests.count == pass * 2 + 1 }
+        await client.answer([.exposure: -0.2])
+        try await waitUntil { await client.requests.count == pass * 2 + 2 }
+        switch pass {
+        case 0:
+            chat.stop()
+            await client.answer([.contrast: 6])
+            #expect(!chat.busy && store.current == initial)
+        case 1:
+            await client.finish(.limit)
+            try await waitUntil { !chat.busy }
+            #expect(chat.error != nil && chat.retryAutomatic && store.current == initial)
+        default:
+            editor.edit(.set(store.selected, .exposure, 0.1, .ev))
+            await client.answer([:])
+            try await waitUntil { !chat.busy }
+            #expect(chat.proposal?.changes == [.exposure: -0.2])
+            #expect(store.current.layers.count == 1 && store.current.layers[0].values[.exposure] == 0.1)
+        }
+    }
+    await editor.saves.flush()
+}
+
+@Test func agentEarlyCompletionAndValidation() throws {
+    let state = Development(initialKelvin: nil, layers: [AdjustmentLayer()])
+    var agent = DevelopmentAgent(original: state, limit: 10)
+    let trial = AssistantReply(kind: .edit, message: "試作", changes: [.contrast: 5])
+    #expect(try agent.evaluate(trial) == nil)
+    #expect(try agent.evaluate(.init(kind: .explanation, message: "完了", changes: [:]))?.changes == trial.changes)
+    #expect(agent.pass == 2)
+    #expect(throws: AssistantFailure.invalid) {
+        try agent.evaluate(.init(kind: .edit, message: "不正", changes: [.exposure: 8]))
+    }
+}

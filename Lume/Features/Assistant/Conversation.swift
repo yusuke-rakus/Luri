@@ -69,6 +69,8 @@ final class Conversation {
     var proposal: AssistantReply?
     var error: String?
     var retry: String?
+    private(set) var retryAutomatic = false
+    private(set) var agentProgress: String?
     var receiving = false
     var highlighted: UUID?
     private var token: UUID?
@@ -78,13 +80,14 @@ final class Conversation {
     func stop() {
         guard busy else { return }
         token = nil
+        agentProgress = nil
         task?.cancel()
         task = nil
         record("停止しました。", role: .notice)
     }
 
     func start(_ text: String, editor: Editor, store: EditorStore, renderer: PreviewRenderer,
-               histogram: Histogram?, client: any AssistantClient) {
+               histogram: Histogram?, client: any AssistantClient, agentLimit: Int? = nil) {
         let instruction = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !busy, !store.dragging, proposal == nil, !instruction.isEmpty else { return }
         let state = store.current
@@ -97,42 +100,63 @@ final class Conversation {
         }
         retry = nil
         let context = AssistantRequest.recentContext(messages)
-        record(instruction, role: .user)
+        record(agentLimit == nil ? instruction : "自動現像：\(instruction)", role: .user)
         task = Task { [self, weak editor] in
             defer {
-                if token == requestID { token = nil; task = nil }
+                if token == requestID { token = nil; task = nil; agentProgress = nil }
             }
             do {
-                try Task.checkCancellation()
-                receiving = false
-                let image = try await renderer.render(state)
-                let stats = histogram
-                let input = try await AssistantRequest.make(image: image, state: state, histogram: stats,
-                                                            instruction: instruction, context: context)
-                try Task.checkCancellation()
-                guard editor?.store === store, token == requestID else { return }
-                let timer = QualityMetrics.Timer()
-                timer?.mark("ai.connect")
-                let reply = try await client.send(input, conversation: id) { [weak self] in
-                    timer?.mark("ai.first")
-                    Task { @MainActor in
-                        if self?.token == requestID { self?.receiving = true }
+                var agent = agentLimit.map { DevelopmentAgent(original: state, limit: $0) }
+                let analyzer = Analyzer()
+                while true {
+                    try Task.checkCancellation()
+                    receiving = false
+                    if let agent {
+                        let stage = agent.pass == 1 ? "分析中" : "再評価中"
+                        agentProgress = "\(stage)  \(agent.pass) / \(agent.limit)"
                     }
-                }
-                guard let editor, editor.store === store, token == requestID, !Task.isCancelled else { return }
-                timer?.mark("ai.result")
-                if reply.changes.isEmpty {
-                    record(reply.message, role: .assistant)
-                } else if store.dragging || store.current.revision != state.revision {
-                    record(reply.message + "\n提案： " + Self.summary(reply.changes, raw: state.isRaw), role: .assistant)
-                    proposal = reply
-                } else {
-                    apply(reply, editor: editor, store: store, timer: timer)
+                    let preview = agent?.preview ?? state
+                    let image = try await renderer.render(preview)
+                    var stats = histogram
+                    if let agent, agent.pass > 1 || stats == nil {
+                        stats = try await analyzer.analyze(image, quick: false)
+                    }
+                    let input = try await AssistantRequest.make(image: image, state: preview, histogram: stats,
+                                                                instruction: instruction, context: context, agent: agent)
+                    try Task.checkCancellation()
+                    guard editor?.store === store, token == requestID else { return }
+                    let timer = QualityMetrics.Timer()
+                    timer?.mark("ai.connect")
+                    let response = try await client.send(input, conversation: id) { [weak self] in
+                        timer?.mark("ai.first")
+                        Task { @MainActor in
+                            if self?.token == requestID { self?.receiving = true }
+                        }
+                    }
+                    guard let editor, editor.store === store, token == requestID, !Task.isCancelled else { return }
+                    timer?.mark("ai.result")
+                    let reply: AssistantReply
+                    if agent != nil {
+                        guard let final = try agent?.evaluate(response) else { continue }
+                        reply = final
+                    } else {
+                        reply = response
+                    }
+                    if reply.changes.isEmpty {
+                        record(reply.message, role: .assistant)
+                    } else if store.dragging || store.current.revision != state.revision {
+                        record(reply.message + "\n提案： " + Self.summary(reply.changes, raw: state.isRaw), role: .assistant)
+                        proposal = reply
+                    } else {
+                        apply(reply, editor: editor, store: store, timer: timer)
+                    }
+                    return
                 }
             } catch {
                 guard token == requestID, !Task.isCancelled else { return }
                 self.error = (error as? AssistantFailure ?? .connection).localizedDescription
                 record("送信に失敗しました。", role: .notice)
+                retryAutomatic = agentLimit != nil
                 retry = instruction
             }
         }
