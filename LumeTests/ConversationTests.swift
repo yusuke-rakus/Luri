@@ -333,3 +333,49 @@ private actor DeferredReply: AssistantClient {
         try agent.evaluate(.init(kind: .edit, message: "不正", changes: [.exposure: 8]))
     }
 }
+
+@Test @MainActor func referenceSurvivesRetryReviewsAndRestart() async throws {
+    let dir = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let photo = dir.appending(path: "subject.jpg")
+    let sample = dir.appending(path: "private-reference.jpg")
+    try makeFixture(photo, type: .jpeg)
+    try makeFixture(sample, type: .jpeg)
+    let reference = try await ReferenceLoader.file(sample)
+    let database = LibraryRepository(file: dir.appending(path: "Library.sqlite"))
+    let repo = EditRepository(directory: dir.appending(path: "settings"))
+    let client = DeferredReply()
+    let editor = Editor(repository: repo, assistant: client, libraryRepository: database)
+    editor.add([photo])
+    try await waitUntil { editor.store != nil }
+    let chat = try #require(editor.chat)
+    chat.reference = reference
+    editor.send(automatic: true)
+    try await waitUntil { await client.requests.count == 1 }
+    #expect(chat.reference == nil)
+    await client.finish(.connection)
+    try await waitUntil { !chat.busy }
+    editor.send(retry: true)
+    try await waitUntil { await client.requests.count == 2 }
+    await client.answer([.exposure: -0.3])
+    try await waitUntil { await client.requests.count == 3 }
+    await client.answer([:])
+    try await waitUntil { !chat.busy }
+    let requests = await client.requests
+    #expect(requests.allSatisfy { $0.reference == reference && $0.text.contains("referenceImage") && !$0.text.contains(sample.lastPathComponent) })
+    #expect(chat.messages.compactMap(\.reference) == [reference, reference])
+    await editor.saves.flush()
+    let reopened = Editor(repository: repo, assistant: client, libraryRepository: database)
+    reopened.openTile()
+    try await waitUntil { reopened.store != nil }
+    let restored = try #require(reopened.chat)
+    #expect(restored.messages == chat.messages && restored.reference == nil)
+    restored.draft = "別の指示"
+    reopened.send()
+    try await waitUntil { await client.requests.count == 4 }
+    #expect(await client.requests.last?.reference == nil)
+    await client.answer([:])
+    try await waitUntil { !restored.busy }
+    restored.clearHistory()
+    #expect(try ConversationHistory(repository: database, photo: Photo(photo)).load().isEmpty)
+}

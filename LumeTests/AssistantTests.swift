@@ -156,8 +156,11 @@ private final class Peer: CodexTransport {
 }
 
 @Test func assistantIsolationGate() async throws {
+    let source = try await AssistantRequest.make(image: chart(), state: Development(initialKelvin: nil, layers: []),
+                                                 histogram: nil, instruction: "source")
+    let reference = try ReferenceImage(data: source.jpeg)
     let request = try await AssistantRequest.make(image: chart(), state: Development(initialKelvin: nil, layers: []),
-                                                  histogram: nil, instruction: "probe-secret")
+                                                  histogram: nil, instruction: "probe-secret", reference: reference)
     for (isolated, hooked) in [(false, false), (true, true), (true, false)] {
         let peer = Peer(isolated: isolated, hooked: hooked)
         let client = CodexClient { peer }
@@ -179,7 +182,8 @@ private final class Peer: CodexTransport {
             #expect(Set(params.keys) == ["input", "outputSchema", "threadId", "environments"])
             let input = try #require(params["input"] as? [[String: String]])
             #expect(input == [["type": "text", "text": request.text],
-                              ["type": "image", "url": "data:image/jpeg;base64," + request.jpeg.base64EncodedString()]])
+                              ["type": "image", "url": "data:image/jpeg;base64," + request.jpeg.base64EncodedString()],
+                              ["type": "image", "url": "data:image/jpeg;base64," + reference.jpeg.base64EncodedString()]])
         }
     }
 }

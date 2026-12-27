@@ -7,9 +7,10 @@ struct AssistantPanel: View {
     @Bindable var chat: Conversation
     @FocusState private var focused: Bool
     @ViewState private var confirmClear = false
+    @ViewState private var pickingReference = false
     private var canSend: Bool {
         !store.dragging && !chat.busy && chat.proposal == nil &&
-        (!chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        (chat.reference != nil || !chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     var body: some View {
@@ -50,6 +51,17 @@ struct AssistantPanel: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 8) {
                         ForEach(chat.messages) { message in
+                            if let reference = message.reference {
+                                Button {
+                                    chat.reference = reference
+                                } label: {
+                                    ReferenceThumbnail(reference: reference, size: 88)
+                                }
+                                .buttonStyle(.plain).disabled(chat.busy)
+                                .accessibilityLabel("この参考画像を再利用")
+                                .help("この参考画像を再利用")
+                                .frame(maxWidth: .infinity, alignment: .trailing)
+                            }
                             Text(verbatim: message.text)
                                 .textSelection(.enabled)
                                 .padding(.horizontal, message.role == .user ? 10 : 0)
@@ -75,11 +87,23 @@ struct AssistantPanel: View {
                 .onChange(of: chat.proposal != nil) { proxy.scrollTo("bottom") }
             }
             if !editor.disclosed {
-                Text("送信時に指示・縮小画像・有効な補正値・必要な明るさの集計を Codex 経由で OpenAI に送ります。新しいスレッドには直近3往復まで添えます。自動現像は最大\(editor.agentLimit)回送信して結果を適用します。")
+                Text("送信時に指示・縮小画像・添付した参考画像・有効な補正値・必要な明るさの集計を Codex 経由で OpenAI に送ります。新しいスレッドには直近3往復まで添えます。自動現像は最大\(editor.agentLimit)回送信して結果を適用します。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             HStack(alignment: .bottom) {
-                TextField("写真の調整を依頼…", text: $chat.draft, axis: .vertical)
+                Button("参考画像・リンクを追加", systemImage: "paperclip") {
+                    focused = false
+                    pickingReference = true
+                }
+                .buttonStyle(IconButtonStyle()).labelStyle(.iconOnly).disabled(chat.busy)
+                .help("参考画像・リンクを追加")
+                .sheet(isPresented: $pickingReference) { ReferencePicker(chat: chat) }
+                if let reference = chat.reference {
+                    ReferenceThumbnail(reference: reference, size: 38)
+                    Button("参考画像を外す", systemImage: "xmark.circle.fill") { chat.reference = nil }
+                        .buttonStyle(.plain).labelStyle(.iconOnly).help("参考画像を外す")
+                }
+                TextField(chat.reference == nil ? "写真の調整を依頼…" : "参考画像に近づける…", text: $chat.draft, axis: .vertical)
                     .lineLimit(1...3).textFieldStyle(.plain).focused($focused)
                     .onKeyPress(.return, phases: .down) { event in
                         if let text = NSApp.keyWindow?.firstResponder as? NSTextView, text.hasMarkedText() {

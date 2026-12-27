@@ -8,13 +8,15 @@ package struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
     package let text: String
     package let layer: UUID?
     package let date: Date
+    package let reference: ReferenceImage?
 
-    package init(_ text: String, role: Role, layer: UUID? = nil) {
+    package init(_ text: String, role: Role, layer: UUID? = nil, reference: ReferenceImage? = nil) {
         id = UUID()
         date = Date()
         self.text = text
         self.role = role
         self.layer = layer
+        self.reference = reference
     }
 }
 
