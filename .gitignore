@@ -1,4 +1,5 @@
 .build/
+.sakana/
 docs/images/
 .swiftpm/
 .DS_Store
