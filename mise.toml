@@ -7,9 +7,8 @@ description = "機能テストと開発版のビルド"
 run = "bash scripts/check.sh"
 
 [tasks.dev]
-description = "開発版を作成して起動"
-depends = ["build"]
-run = 'open "$PWD/.build/LURI.app"'
+description = "開発版を起動し、ファイルの変更で再ビルド・再起動"
+run = ["mkdir -p .build", "exec lockf -k -t 0 .build/luri-dev.lock bash scripts/dev.sh"]
 
 [tasks.install]
 description = "専用の固定署名で初回導入または更新"
