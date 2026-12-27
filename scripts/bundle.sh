@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 action=$1
 identifier=com.yusukematsumoto.luri
 case "$action" in
-  build)
+  build|dev)
     mkdir -p .build
     parent="$PWD/.build"
     identifier="$identifier.dev"
