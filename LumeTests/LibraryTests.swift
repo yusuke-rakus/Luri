@@ -63,12 +63,43 @@ import Testing
     #expect(library.selected == nil)
 }
 
+@Test func insertGroupAtVisibleGap() throws {
+    let dir = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    var library = Library()
+    let a = PhotoGroup(folder: dir.appending(path: "a"))
+    let b = PhotoGroup(folder: dir.appending(path: "b"))
+    let c = PhotoGroup(folder: nil)
+    library.groups = [a, b, c]
+    func move(_ placement: GroupInsertion, _ target: PhotoGroup) -> Bool {
+        library.moveGroup(a.id, relativeTo: target.id, placement: placement)
+    }
+
+    #expect(move(.before, c))
+    #expect(library.groups.map(\.id) == [b.id, a.id, c.id])
+    #expect(!move(.after, b))
+    #expect(!move(.after, a))
+    #expect(move(.after, c))
+    #expect(library.groups.map(\.id) == [b.id, c.id, a.id])
+    #expect(move(.after, b))
+    #expect(library.groups.map(\.id) == [b.id, a.id, c.id])
+    #expect(move(.before, b))
+    #expect(library.groups.map(\.id) == [a.id, b.id, c.id])
+}
+
 @Test func viewport() {
     var viewport = Viewport()
     let view = CGSize(width: 1600, height: 1200), image = CGSize(width: 6000, height: 4000)
     #expect(viewport.rect(image, in: view).width == 1600)
     viewport.magnify(to: 1, at: CGPoint(x: 800, y: 600), image: image, view: view)
     #expect(viewport.rect(image, in: view) == CGRect(x: -2200, y: -1400, width: 6000, height: 4000))
+
+    // Sub-pixel pan deltas accumulate across events instead of being snapped back to zero.
+    for _ in 0..<10 {
+        viewport.pan(CGSize(width: 0.4, height: -0.4), image: image, view: view)
+    }
+    #expect(viewport.rect(image, in: view).origin == CGPoint(x: -2196, y: -1404))
+
     viewport.pan(CGSize(width: 10000, height: -10000), image: image, view: view)
     #expect(viewport.rect(image, in: view).origin == CGPoint(x: 0, y: -2800))
 }

@@ -7,6 +7,7 @@ struct EditorView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var dropTitle: String?
+    @ViewState private var folderDrag: FolderDrag?
 
     @ViewState private var panelHeight: CGFloat = 245
     @ViewState private var availableHeight: CGFloat = 600
@@ -22,7 +23,7 @@ struct EditorView: View {
                 .navigationSubtitle("")
             } else {
                 NavigationSplitView(columnVisibility: $editor.sidebar) {
-            LibraryView(editor: editor, dropTitle: dropTitle)
+            LibraryView(editor: editor, dropTitle: dropTitle, drag: $folderDrag)
                 .navigationSplitViewColumnWidth(min: 190, ideal: 220, max: 380)
                 .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
                 .sidebarToggleStyle()
@@ -127,6 +128,23 @@ struct EditorView: View {
             if dropTitle != nil {
                 RoundedRectangle(cornerRadius: 16).strokeBorder(appearance.accentColor(for: colorScheme), lineWidth: 3)
                     .allowsHitTesting(false)
+            }
+        }
+        .overlay {
+            if let drag = folderDrag {
+                GeometryReader { geometry in
+                    let bounds = geometry.frame(in: .global)
+                    Label(drag.name, systemImage: drag.loose ? "photo.stack" : "folder.fill")
+                        .font(.body.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                        .frame(maxWidth: 200).fixedSize()
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .foregroundStyle(.white)
+                        .background(Color.blue, in: .rect(cornerRadius: 7))
+                        .shadow(color: .black.opacity(0.18), radius: 4, y: 2)
+                        .offset(x: drag.location.x - bounds.minX + 16, y: drag.location.y - bounds.minY + 8)
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
             }
         }
         .dropDestination(for: URL.self) { urls, _ in editor.add(urls); dropTitle = nil }
