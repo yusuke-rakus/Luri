@@ -29,7 +29,7 @@ macOS が更新前後のアプリを識別する条件（Designated Requirement�
 | --- | --- |
 | `mise run install` | リリース版を作成し、LURI 専用の固定署名で新規配置または更新 |
 | `mise run start` | インストール済みの LURI.app を起動 |
-| `mise run dev` | 開発版をビルドして起動 |
+| `mise run dev` | 開発版を起動し、ファイルの変更で再ビルド・再起動。[起動手順](../README.md#起動) |
 | `mise run build` / `mise run check` | 開発用の ad-hoc 署名でビルド・検証。インストール版と専用の鍵には触れない |
 
 1. **配置先を確認する。** 任意の配置先は `LURI_APPLICATIONS_DIR` に既存の書き込み可能なディレクトリの絶対パスを指定し、起動時も同じ値を使う。LURI が起動中、同名の別アプリ、シンボリックリンク、既存署名を確認できない場合は更新を止める。
