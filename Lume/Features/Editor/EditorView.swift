@@ -5,6 +5,7 @@ struct EditorView: View {
     @Bindable var editor: Editor
     @Environment(Appearance.self) private var appearance
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var dropTitle: String?
 
     @ViewState private var panelHeight: CGFloat = 245
@@ -232,7 +233,8 @@ struct EditorView: View {
                 Color(white: 0.12)
                 if let frame = editor.frame {
                     MetalCanvas(editor: editor, frame: frame, developed: editor.developed,
-                                viewport: editor.crop == nil ? editor.viewport : Viewport())
+                                viewport: editor.crop == nil ? editor.viewport : Viewport(),
+                                animationsEnabled: !reduceMotion)
                         .overlay {
                             if let crop = editor.crop { CropOverlay(session: crop) }
                             else if editor.comparison.visible != .normal { ComparisonHandle(editor: editor) }
@@ -256,11 +258,11 @@ struct EditorView: View {
                 HStack(spacing: 6) {
                     Spacer(minLength: 0)
                     if editor.loading { ProgressView().controlSize(.small) }
-                    Button("縮小", systemImage: "minus") { editor.step(0.8) }.labelStyle(.iconOnly).help("縮小")
-                    Button("全体表示", action: editor.fit).help("全体表示（⌘0）")
-                    Button("拡大", systemImage: "plus") { editor.step(1.25) }.labelStyle(.iconOnly).help("拡大")
+                    Button("縮小", systemImage: "minus") { editor.step(0.8, animated: !reduceMotion) }.labelStyle(.iconOnly).help("縮小")
+                    Button("全体表示") { editor.fit(animated: !reduceMotion) }.help("全体表示（⌘0）")
+                    Button("拡大", systemImage: "plus") { editor.step(1.25, animated: !reduceMotion) }.labelStyle(.iconOnly).help("拡大")
                     Divider().frame(height: 16)
-                    Button("100%") { editor.zoom(1) }.help("等倍表示（⌘1）")
+                    Button("100%") { editor.zoom(1, animated: !reduceMotion) }.help("等倍表示（⌘1）")
                     Text(editor.viewport.scale(size, in: editor.pixels), format: .percent.precision(.fractionLength(0)))
                         .monospacedDigit().foregroundStyle(.secondary).frame(minWidth: 48)
                     if editor.store != nil {
