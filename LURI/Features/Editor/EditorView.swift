@@ -72,6 +72,13 @@ struct EditorView: View {
                         }
                 }
             }
+            .background {
+                if editor.gridGroup != nil {
+                    appearance.resolvedBackgroundColor(for: colorScheme)
+                        .ignoresSafeArea(.container, edges: .top)
+                }
+            }
+            .toolbarBackgroundVisibility(editor.gridGroup == nil ? .automatic : .hidden, for: .windowToolbar)
             .toolbar {
                 if editor.gridID != nil || editor.library.selected != nil {
                     ToolbarItem(placement: .primaryAction) {

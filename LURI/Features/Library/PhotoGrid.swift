@@ -82,11 +82,6 @@ struct PhotoGrid: View {
                 }
             }
         }
-        .background {
-            if let bg = appearance.backgroundColor(for: colorScheme) {
-                bg
-            }
-        }
     }
 
     private func deselectTile() {
