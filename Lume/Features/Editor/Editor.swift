@@ -193,6 +193,8 @@ final class Editor {
     var sidebar: NavigationSplitViewVisibility = .all
     var inspector = true
     private(set) var gridID: GroupID?
+    private let libraryRepository: LibraryRepository?
+    private var libraryLoaded = false
     private let defaults: UserDefaults
     var tileSize: TileSize {
         didSet { defaults.set(tileSize.rawValue, forKey: "tileSize") }
@@ -209,11 +211,13 @@ final class Editor {
     enum Row: Hashable { case group(GroupID), photo(FileID) }
 
     init(defaults: UserDefaults = .standard, repository: EditRepository = EditRepository(),
-         assistant: any AssistantClient = CodexClient()) {
+         assistant: any AssistantClient = CodexClient(), libraryRepository: LibraryRepository? = nil) {
         self.assistant = assistant
+        self.libraryRepository = libraryRepository
         saves = SaveQueue(repository)
         self.defaults = defaults
         tileSize = defaults.string(forKey: "tileSize").flatMap(TileSize.init) ?? .medium
+        if let libraryRepository { restoreLibrary(from: libraryRepository) }
     }
 
     var gridGroup: PhotoGroup? {
@@ -278,9 +282,11 @@ final class Editor {
     func add(_ urls: [URL]) {
         notice = nil
         var loose: [Photo] = []
+        var addedFolder = false
         for url in urls where url.isFileURL {
             if url.hasDirectoryPath || (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
-                scan(url)
+                startScan(url)
+                addedFolder = true
             } else if PhotoFiles.accepts(url) {
                 loose.append(Photo(url))
             } else {
@@ -289,15 +295,18 @@ final class Editor {
         }
         if !loose.isEmpty {
             let i = library.prepare(PhotoGroup(folder: nil))
+            let added = Set(loose.map { $0.url.path })
+            library.groups[i].missing.removeAll { added.contains($0.path) }
             library.append(loose, to: i)
             library.finish(i, contents: [:])
-            if library.groups[i].photos.isEmpty {
+            if library.groups[i].photos.isEmpty && library.groups[i].missing.isEmpty {
                 library.remove(i)
                 notice = "この写真はすでに一覧にあります。"
             } else {
                 emphasize(.loose)
             }
         }
+        if addedFolder || !loose.isEmpty { saveLibrary() }
         firstAvailable()
     }
 
@@ -310,18 +319,45 @@ final class Editor {
         }
     }
 
-    func scan(_ folder: URL) {
+    func scan(_ folder: URL, replacing oldID: GroupID? = nil) {
+        startScan(folder, replacing: oldID)
+        saveLibrary()
+    }
+
+    private func startScan(_ folder: URL, replacing oldID: GroupID? = nil, restoredExpansion: Bool? = nil) {
         let folder = folder.standardizedFileURL.resolvingSymlinksInPath()
         let group = PhotoGroup(folder: folder)
         let id = group.id
         let initial = library.groups.isEmpty
+        let previous = oldID ?? library.groups.first { $0.folder?.path == folder.path }?.id
+        var position: Int?
+        var expanded = restoredExpansion ?? true
+        if let previous, previous != id, let index = library.index(of: previous) {
+            guard library.index(of: id) == nil else {
+                notice = "このフォルダはすでに一覧にあります。"
+                return
+            }
+            guard resolveCrop() else { return }
+            stop(previous)
+            position = index
+            expanded = library.groups[index].expanded
+            failures.subtract(library.groups[index].photos.map(\.id))
+            library.remove(index)
+            if cursor == .group(previous) { cursor = .group(id) }
+            if gridID == previous { gridID = id }
+        }
         stop(id)
-        let i = library.prepare(group)
-        if initial { showGrid(id) }
+        let inserted = library.prepare(group)
+        if let position {
+            library.moveGroup(id, to: position)
+        }
+        let i = position ?? inserted
+        library.groups[i].expanded = expanded
+        if initial && restoredExpansion == nil { showGrid(id) }
         failures.subtract(library.groups[i].photos.map(\.id))
         library.groups[i].scanning = true
         contents[id] = [:]
-        emphasize(id)
+        if restoredExpansion == nil { emphasize(id) }
         scans[id] = Task {
             do {
                 try await PhotoFiles.scan(folder) { [weak self] photos in
@@ -385,6 +421,7 @@ final class Editor {
         stop(id)
         failures.subtract(library.groups[i].photos.map(\.id))
         library.remove(i)
+        saveLibrary()
         if gridID == id {
             gridID = nil
             cursor = nil
@@ -502,11 +539,11 @@ final class Editor {
         guard !rows.isEmpty else { return }
         let current = cursor.flatMap { rows.firstIndex(of: $0) } ?? 0
         if direction == .leftArrow || direction == .rightArrow {
-            for (i, group) in library.groups.enumerated()
+            for group in library.groups
             where rows[current] == .group(group.id) || group.photos.contains(where: { rows[current] == .photo($0.id) }) {
                 cursor = .group(group.id)
                 withAnimation(.easeInOut(duration: 0.18)) {
-                    library.groups[i].expanded = direction == .rightArrow
+                    setExpanded(group.id, direction == .rightArrow)
                 }
                 return
             }
@@ -517,9 +554,9 @@ final class Editor {
         else { cursor = rows[next] }
     }
 
-    func moveGroup(_ id: GroupID, to target: GroupID) {
-        guard id != target, let to = library.index(of: target) else { return }
-        library.moveGroup(id, to: to)
+    func moveGroup(_ id: GroupID, to target: GroupID, placement: GroupInsertion) {
+        guard library.moveGroup(id, relativeTo: target, placement: placement) else { return }
+        saveLibrary()
     }
 
     func resize(_ width: CGFloat) {
@@ -548,5 +585,94 @@ final class Editor {
         viewport.magnify(to: value, at: point ?? CGPoint(x: pixels.width / 2, y: pixels.height / 2),
                          image: displaySize, view: pixels)
         if animated && viewport != previous { viewportAnimationID &+= 1 }
+    }
+}
+
+extension Editor {
+    private func restoreLibrary(from repository: LibraryRepository) {
+        do {
+            let entries = try repository.load()
+            let loose = entries.filter { !$0.folder }
+            for entry in entries {
+                if entry.folder {
+                    startScan(entry.url, restoredExpansion: entry.expanded)
+                } else if library.index(of: .loose) == nil {
+                    let index = library.prepare(PhotoGroup(folder: nil))
+                    for photo in loose {
+                        if FileManager.default.isReadableFile(atPath: photo.url.path),
+                           (try? photo.url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
+                            library.append([Photo(photo.url)], to: index)
+                        } else {
+                            library.groups[index].missing.append(photo.url)
+                        }
+                    }
+                    library.finish(index, contents: [:])
+                    library.groups[index].expanded = entry.expanded
+                }
+            }
+            if let first = library.groups.first { showGrid(first.id) }
+            libraryLoaded = true
+        } catch {
+            // Do not replace an unreadable library with an empty snapshot.
+            notice = "写真一覧を復元できませんでした。今回は一覧の変更を保存しません。"
+        }
+    }
+
+    private func saveLibrary() {
+        guard libraryLoaded, let libraryRepository else { return }
+        let entries = library.groups.flatMap { group -> [LibraryRepository.Entry] in
+            if let folder = group.folder {
+                return [.init(url: folder, folder: true, expanded: group.expanded)]
+            }
+            return (group.photos.map(\.url) + group.missing).map {
+                .init(url: $0, folder: false, expanded: group.expanded)
+            }
+        }
+        do {
+            try libraryRepository.save(entries)
+        } catch {
+            notice = "写真一覧の変更を保存できませんでした。保存先の空き容量とアクセス権を確認してください。"
+        }
+    }
+
+    func setExpanded(_ id: GroupID, _ expanded: Bool) {
+        guard let index = library.index(of: id) else { return }
+        library.groups[index].expanded = expanded
+        saveLibrary()
+    }
+
+    func chooseReplacement(folder: GroupID? = nil, photo: URL? = nil) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = folder != nil
+        panel.canChooseFiles = photo != nil
+        panel.allowedContentTypes = folder != nil ? [.folder] : PhotoFiles.inputTypes
+        panel.begin { [weak self] result in
+            guard result == .OK, let url = panel.url, let self else { return }
+            if let folder, library.index(of: folder) != nil {
+                scan(url, replacing: folder)
+            } else if let photo {
+                replaceMissing(photo, with: url)
+            }
+        }
+    }
+
+    func replaceMissing(_ photo: URL, with replacement: URL?) {
+        guard let i = library.index(of: .loose), library.groups[i].missing.contains(photo) else { return }
+        if let replacement {
+            let item = Photo(replacement)
+            guard !library.groups.contains(where: { $0.photos.contains(where: { $0.id == item.id }) }) else {
+                notice = "この写真はすでに一覧にあります。"
+                return
+            }
+            library.append([item], to: i)
+            library.finish(i, contents: [:])
+        }
+        library.groups[i].missing.removeAll { $0 == photo }
+        if library.groups[i].photos.isEmpty && library.groups[i].missing.isEmpty {
+            remove(.loose)
+        } else {
+            saveLibrary()
+            firstAvailable()
+        }
     }
 }

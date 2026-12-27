@@ -4,7 +4,7 @@ import LumeCore
 @main
 struct LumeApp: App {
     @NSApplicationDelegateAdaptor(TerminationDelegate.self) private var delegate
-    @ViewState private var editor = Editor()
+    @ViewState private var editor = Editor(libraryRepository: LibraryRepository())
     @ViewState private var appearance = Appearance()
 
     private func undo(redo: Bool) {

@@ -17,6 +17,7 @@ struct PhotoGrid: View {
     @Environment(Appearance.self) private var appearance
     @Environment(\.colorScheme) private var colorScheme
     @FocusState private var focused: Bool
+    @ViewState private var tileFrames: [FileID: CGRect] = [:]
     private let gap: CGFloat = 12
     private let margin: CGFloat = 16
 
@@ -32,17 +33,18 @@ struct PhotoGrid: View {
                         ForEach(group.photos) { photo in
                             tile(photo, width: cellWidth).id(photo.id)
                         }
-                    }.padding(margin)
-                }
-                .background {
-                    Color.clear
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            focused = true
-                            editor.library.selectTile(nil)
-                        }
+                    }
+                    .padding(margin)
                 }
                 .focusable().focused($focused).focusEffectDisabled()
+                .onPreferenceChange(TileFramesKey.self) { tileFrames = $0 }
+                .simultaneousGesture(
+                    SpatialTapGesture(coordinateSpace: .global)
+                        .onEnded { tap in
+                            guard !tileFrames.values.contains(where: { $0.contains(tap.location) }) else { return }
+                            deselectTile()
+                        }
+                )
                 .onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow]) { key in
                     editor.moveTile(key.key, columns: columns)
                     return .handled
@@ -71,7 +73,7 @@ struct PhotoGrid: View {
                                 Label(group.message ?? "写真がありません", systemImage: "folder")
                             } actions: {
                                 if let folder = group.folder {
-                                    Button("再読み込み") { editor.scan(folder) }
+                                    Button("再読み込み") { editor.scan(folder, replacing: group.id) }
                                 }
                                 Button("開く…", action: editor.open)
                             }
@@ -85,6 +87,11 @@ struct PhotoGrid: View {
                 bg
             }
         }
+    }
+
+    private func deselectTile() {
+        focused = true
+        editor.library.selectTile(nil)
     }
 
     private func tile(_ photo: Photo, width: CGFloat) -> some View {
@@ -108,6 +115,12 @@ struct PhotoGrid: View {
                 .background(selected ? selection : .clear, in: .rect(cornerRadius: 4))
         }
         .contentShape(Rectangle())
+        .background {
+            GeometryReader { geometry in
+                Color.clear.preference(key: TileFramesKey.self,
+                                       value: [photo.id: geometry.frame(in: .global)])
+            }
+        }
         .onTapGesture(count: 2) { editor.select(photo) }
         .onTapGesture {
             focused = true
@@ -118,5 +131,12 @@ struct PhotoGrid: View {
         .accessibilityLabel(photo.name)
         .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
         .accessibilityAction { editor.select(photo) }
+    }
+}
+
+private struct TileFramesKey: PreferenceKey {
+    static let defaultValue: [FileID: CGRect] = [:]
+    static func reduce(value: inout [FileID: CGRect], nextValue: () -> [FileID: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
     }
 }

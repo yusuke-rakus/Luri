@@ -45,9 +45,9 @@ package enum TileSize: String, CaseIterable {
 
 package struct PhotoGroup: Identifiable, Sendable {
     package let id: GroupID
-    package let dragID = UUID()
     package var folder: URL?
     package var photos: [Photo] = []
+    package var missing: [URL] = []
     package var scanning = false
     package var message: String?
     package var expanded = true
@@ -62,6 +62,10 @@ package struct PhotoGroup: Identifiable, Sendable {
 package struct Request: Equatable, Sendable {
     package let id: FileID
     package let serial: Int
+}
+
+package enum GroupInsertion {
+    case before, after
 }
 
 package struct Library {
@@ -126,6 +130,15 @@ package struct Library {
         let group = groups.remove(at: index)
         registered.subtract(group.photos.map(\.id))
         if let selected, !registered.contains(selected.id) { select(nil) }
+    }
+
+    package mutating func moveGroup(_ id: GroupID, relativeTo target: GroupID, placement: GroupInsertion) -> Bool {
+        guard let from = index(of: id), let anchor = index(of: target) else { return false }
+        let gap = anchor + (placement == .after ? 1 : 0)
+        let destination = from < gap ? gap - 1 : gap
+        guard destination != from else { return false }
+        moveGroup(id, to: destination)
+        return true
     }
 
     package mutating func moveGroup(_ id: GroupID, to destination: Int) {

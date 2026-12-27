@@ -7,7 +7,11 @@ struct LibraryView: View {
     @Environment(Appearance.self) private var appearance
     @Environment(\.colorScheme) private var colorScheme
     @FocusState private var focused: Bool
-    @ViewState private var dropTargetGroup: GroupID?
+    @Binding var drag: FolderDrag?
+    @GestureState private var dragging = false
+    @ViewState private var headers: [GroupID: CGRect] = [:]
+    @ViewState private var contentBottom: CGFloat = 0
+    @ViewState private var viewport: CGRect = .zero
 
     var body: some View {
         VStack(spacing: 0) {
@@ -15,21 +19,64 @@ struct LibraryView: View {
                 Text("フォルダ").font(.headline)
                 Spacer()
                 Button("追加", systemImage: "plus", action: editor.open)
-                    .labelStyle(.iconOnly).buttonStyle(.borderless).foregroundStyle(.primary)
+                    .labelStyle(.iconOnly).buttonStyle(IconButtonStyle()).foregroundStyle(.primary)
                     .help("写真またはフォルダを追加（⌘O）")
             }.padding(.horizontal, 16).padding(.vertical, 12)
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(spacing: 2) {
+                    VStack(spacing: 2) {
                         ForEach(editor.library.groups) { group in
-                            header(group).id(Editor.Row.group(group.id))
-                            if group.expanded {
-                                ForEach(group.photos) { photo in
-                                    photoRow(photo).id(Editor.Row.photo(photo.id))
+                            header(group)
+                                .id(Editor.Row.group(group.id))
+                                .background {
+                                    GeometryReader { geometry in
+                                        Color.clear.preference(key: HeaderFrames.self,
+                                            value: [group.id: geometry.frame(in: .global)])
+                                    }
+                                }
+                            if group.expanded && (!group.photos.isEmpty || !group.missing.isEmpty) {
+                                LazyVStack(spacing: 2) {
+                                    ForEach(group.photos) { photo in
+                                        photoRow(photo).id(Editor.Row.photo(photo.id))
+                                    }
+                                    ForEach(group.missing, id: \.self) { url in
+                                        HStack {
+                                            Label(url.lastPathComponent, systemImage: "exclamationmark.triangle")
+                                                .lineLimit(1).truncationMode(.middle)
+                                            Spacer()
+                                            Menu {
+                                                Button("選び直す…") { editor.chooseReplacement(photo: url) }
+                                                Button("一覧から外す") { editor.replaceMissing(url, with: nil) }
+                                            } label: { Image(systemName: "ellipsis") }
+                                            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                                        }
+                                        .foregroundStyle(.secondary).padding(.leading, 27).padding(.trailing, 8)
+                                        .help("開けません。選び直してください。\n\(url.path)")
+                                    }
                                 }
                             }
                         }
-                    }.padding(.horizontal, 8)
+                    }
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { contentBottom = $0 }
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                }
+                .onPreferenceChange(HeaderFrames.self) { headers = $0 }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { viewport = $0 }
+                .onChange(of: dragging) { _, active in
+                    if !active { drag = nil }
+                }
+                .onDisappear { drag = nil }
+                .overlay(alignment: .topLeading) {
+                    if let drag, let gap = target(at: drag.location),
+                       gap.y >= viewport.minY, gap.y <= viewport.maxY {
+                        Capsule().frame(height: 2)
+                            .overlay(alignment: .leading) { Circle().frame(width: 6, height: 6) }
+                            .foregroundStyle(.blue)
+                            .padding(.horizontal, 8)
+                            .offset(y: gap.y - viewport.minY - 1)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
                 }
                 .focusable().focused($focused).focusEffectDisabled()
                 .onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow]) { key in
@@ -58,15 +105,19 @@ struct LibraryView: View {
             } label: {
                 Label("設定", systemImage: "gearshape")
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(16)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .controlHover()
             .help("設定（⌘,）")
+            .padding(.horizontal, 8)
+            .padding(.vertical, 12)
         }
         .background {
             if let bg = appearance.backgroundColor(for: colorScheme) {
-                bg
+                bg.ignoresSafeArea(.container, edges: .top)
             }
         }
     }
@@ -76,10 +127,9 @@ struct LibraryView: View {
         return VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
                 Button {
-                    guard let i = editor.library.index(of: group.id) else { return }
                     editor.cursor = .group(group.id)
                     withAnimation(.easeInOut(duration: 0.18)) {
-                        editor.library.groups[i].expanded.toggle()
+                        editor.setExpanded(group.id, !group.expanded)
                     }
                     focused = true
                 } label: {
@@ -90,6 +140,7 @@ struct LibraryView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .controlHover()
                 .accessibilityLabel(group.expanded ? "フォルダを閉じる" : "フォルダを展開")
                 Button {
                     editor.showGrid(group.id)
@@ -106,20 +157,20 @@ struct LibraryView: View {
                 if group.scanning {
                     ProgressView().controlSize(.small)
                     Button("中止", systemImage: "xmark.circle") { editor.stop(group.id); editor.firstAvailable() }
-                        .buttonStyle(.plain).labelStyle(.iconOnly).help("読み込みを中止")
+                        .buttonStyle(.plain).labelStyle(.iconOnly).controlHover().help("読み込みを中止")
                 } else {
                     Menu {
-                        if let folder = group.folder { Button("再読み込み") { editor.scan(folder) } }
+                        if let folder = group.folder { Button("再読み込み") { editor.scan(folder, replacing: group.id) } }
                         Button("一覧から外す") { editor.remove(group.id) }
                     } label: { Image(systemName: "ellipsis") }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("フォルダの操作")
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().controlHover().help("フォルダの操作")
                 }
             }
             if let message = group.message {
                 Text(message).font(.caption).foregroundStyle(.secondary)
                 HStack {
-                    if let folder = group.folder { Button("再試行") { editor.scan(folder) } }
-                    Button("選び直す", action: editor.open)
+                    if let folder = group.folder { Button("再試行") { editor.scan(folder, replacing: group.id) } }
+                    Button("選び直す") { editor.chooseReplacement(folder: group.id) }
                 }.controlSize(.small)
             }
             if count > 0 {
@@ -128,23 +179,32 @@ struct LibraryView: View {
         }.padding(8)
             .background(editor.gridID == group.id || editor.highlight == group.id || (focused && editor.cursor == .group(group.id)) ? appearance.selectionColor(for: colorScheme) : .clear,
                         in: .rect(cornerRadius: 8))
-            .overlay {
-                if dropTargetGroup == group.id {
-                    RoundedRectangle(cornerRadius: 8).stroke(appearance.accentColor(for: colorScheme), lineWidth: 1.5)
-                        .allowsHitTesting(false)
-                }
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 5, coordinateSpace: .global)
+                    .updating($dragging) { _, active, _ in active = true }
+                    .onChanged { value in
+                        drag = FolderDrag(name: group.name, loose: group.folder == nil, location: value.location)
+                    }
+                    .onEnded { value in
+                        drag = nil
+                        guard let gap = target(at: value.location) else { return }
+                        withAnimation(.snappy(duration: 0.2)) {
+                            editor.moveGroup(group.id, to: gap.id, placement: gap.placement)
+                        }
+                    }
+            )
+    }
+
+    private func target(at point: CGPoint) -> (id: GroupID, placement: GroupInsertion, y: CGFloat)? {
+        guard viewport.contains(point) else { return nil }
+        for group in editor.library.groups {
+            guard let frame = headers[group.id] else { continue }
+            if point.y < frame.midY {
+                return (group.id, .before, frame.minY - 1)
             }
-            .draggable(group.dragID.uuidString)
-            .dropDestination(for: String.self) { items, _ in
-                guard let text = items.first, let dragID = UUID(uuidString: text),
-                      let source = editor.library.groups.first(where: { $0.dragID == dragID }) else { return false }
-                withAnimation(.snappy(duration: 0.2)) {
-                    editor.moveGroup(source.id, to: group.id)
-                }
-                return true
-            } isTargeted: { targeted in
-                dropTargetGroup = targeted ? group.id : (dropTargetGroup == group.id ? nil : dropTargetGroup)
-            }
+        }
+        guard let last = editor.library.groups.last else { return nil }
+        return (last.id, .after, contentBottom + 1)
     }
 
     private func photoRow(_ photo: Photo) -> some View {
@@ -166,4 +226,17 @@ struct LibraryView: View {
         }.buttonStyle(.plain).help(photo.url.path)
             .accessibilityAddTraits(selected ? .isSelected : [])
     }
+}
+
+private struct HeaderFrames: PreferenceKey {
+    static let defaultValue: [GroupID: CGRect] = [:]
+    static func reduce(value: inout [GroupID: CGRect], nextValue: () -> [GroupID: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+
+struct FolderDrag: Equatable {
+    let name: String
+    let loose: Bool
+    let location: CGPoint
 }
