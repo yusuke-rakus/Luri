@@ -32,6 +32,7 @@ package struct AssistantRequest: Sendable {
     let text: String
     let raw: Bool
     var context: [[String: String]] = []
+    var reference: ReferenceImage?
 
     // Only complete exchanges. Do not forward status messages, layer IDs or timestamps.
     package static func recentContext(_ messages: [ChatMessage]) -> [[String: String]] {
@@ -80,7 +81,7 @@ package struct AssistantRequest: Sendable {
     @concurrent
     package static func make(image: CIImage, state: Development, histogram: Histogram?,
                              instruction: String, context: [[String: String]] = [],
-                             agent: DevelopmentAgent? = nil) async throws -> Self {
+                             agent: DevelopmentAgent? = nil, reference: ReferenceImage? = nil) async throws -> Self {
         try Task.checkCancellation()
         let scale = min(1, 1536 / max(image.extent.width, image.extent.height))
         let resized = image.transformed(by: .init(scaleX: scale, y: scale), highQualityDownsample: true)
@@ -105,6 +106,7 @@ package struct AssistantRequest: Sendable {
             Dictionary(uniqueKeysWithValues: layer.values.map { ($0.key.rawValue, $0.value) })
         }
         var payload: [String: Any] = ["instruction": instruction, "layers": layers, "parameters": specs]
+        if reference != nil { payload["referenceImage"] = true }
         if let agent {
             payload["autoDevelop"] = ["pass": agent.pass, "limit": agent.limit]
         }
@@ -117,7 +119,7 @@ package struct AssistantRequest: Sendable {
                                     "whitePercent": 100 * Double(h.whites) / Double(h.count)] as [String: Any]
         }
         let json = try JSONSerialization.data(withJSONObject: payload)
-        return Self(jpeg: try strippingAPP1(data as Data), text: String(decoding: json, as: UTF8.self), raw: state.isRaw, context: context)
+        return Self(jpeg: try strippingAPP1(data as Data), text: String(decoding: json, as: UTF8.self), raw: state.isRaw, context: context, reference: reference)
     }
 }
 

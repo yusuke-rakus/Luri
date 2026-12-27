@@ -27,7 +27,8 @@ final class Editor {
         let auto = retry ? chat.retryAutomatic : automatic
         var text = retry ? chat.retry ?? "" : chat.draft
         if !retry && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            if auto { text = DevelopmentAgent.defaultGoal }
+            if chat.reference != nil { text = ReferenceImage.defaultGoal }
+            else if auto { text = DevelopmentAgent.defaultGoal }
         }
         if !retry { chat.retry = nil }
         disclosed = true

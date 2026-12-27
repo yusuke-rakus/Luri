@@ -6,6 +6,8 @@ import Observation
 final class Conversation {
     private(set) var id = UUID()
     var draft = ""
+    var reference: ReferenceImage?
+    private var retryReference: ReferenceImage?
     private(set) var messages: [ChatMessage] = []
     private(set) var storageError: String?
     private var history: ConversationHistory?
@@ -23,8 +25,8 @@ final class Conversation {
         }
     }
 
-    private func record(_ text: String, role: ChatMessage.Role, layer: UUID? = nil) {
-        messages.append(ChatMessage(text, role: role, layer: layer))
+    private func record(_ text: String, role: ChatMessage.Role, layer: UUID? = nil, reference: ReferenceImage? = nil) {
+        messages.append(ChatMessage(text, role: role, layer: layer, reference: reference))
         savePending()
     }
 
@@ -52,6 +54,8 @@ final class Conversation {
             if history != nil { storageError = nil }
             proposal = nil
             retry = nil
+            reference = nil
+            retryReference = nil
             error = nil
             highlighted = nil
             // A subsequent instruction must never reuse the previous Codex thread.
@@ -95,12 +99,15 @@ final class Conversation {
         token = requestID
         error = nil
         receiving = false
+        let attachment = retry == nil ? reference : retryReference
         if retry == nil {
             draft = ""
+            reference = nil
         }
+        retryReference = nil
         retry = nil
         let context = AssistantRequest.recentContext(messages)
-        record(agentLimit == nil ? instruction : "自動現像：\(instruction)", role: .user)
+        record(agentLimit == nil ? instruction : "自動現像：\(instruction)", role: .user, reference: attachment)
         task = Task { [self, weak editor] in
             defer {
                 if token == requestID { token = nil; task = nil; agentProgress = nil }
@@ -122,7 +129,7 @@ final class Conversation {
                         stats = try await analyzer.analyze(image, quick: false)
                     }
                     let input = try await AssistantRequest.make(image: image, state: preview, histogram: stats,
-                                                                instruction: instruction, context: context, agent: agent)
+                                                                instruction: instruction, context: context, agent: agent, reference: attachment)
                     try Task.checkCancellation()
                     guard editor?.store === store, token == requestID else { return }
                     let timer = QualityMetrics.Timer()
@@ -156,6 +163,7 @@ final class Conversation {
                 guard token == requestID, !Task.isCancelled else { return }
                 self.error = (error as? AssistantFailure ?? .connection).localizedDescription
                 record("送信に失敗しました。", role: .notice)
+                retryReference = attachment
                 retryAutomatic = agentLimit != nil
                 retry = instruction
             }

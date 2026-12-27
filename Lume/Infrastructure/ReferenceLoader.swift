@@ -1,0 +1,127 @@
+import Foundation
+import Network
+
+package enum ReferenceResult: Sendable {
+    case image(ReferenceImage)
+    case page([URL])
+}
+
+package enum ReferenceLoader {
+    static let maxBytes = 32 * 1024 * 1024
+    static let maxPageBytes = 2 * 1024 * 1024
+
+    @concurrent
+    package static func file(_ url: URL) async throws -> ReferenceImage {
+        guard url.isFileURL, try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+            throw ReferenceError.image
+        }
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        guard let bytes = try handle.read(upToCount: maxBytes + 1) else { throw ReferenceError.image }
+        guard bytes.count <= maxBytes else { throw ReferenceError.size }
+        try Task.checkCancellation()
+        return try ReferenceImage(data: bytes)
+    }
+
+    package static func allowed(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "https", url.user == nil, url.password == nil,
+              url.port == nil || url.port == 443, let host = url.host?.lowercased(),
+              host.contains("."), !host.hasSuffix("."), !host.hasSuffix(".local"),
+              !host.hasSuffix(".localhost"), !host.contains(":"),
+              let suffix = host.split(separator: ".").last, suffix.contains(where: \.isLetter)
+        else { return false }
+        return true
+    }
+
+    // Apply the same network checks to direct links, page candidates and redirects.
+    static func publicAddress(_ address: String) -> Bool {
+        if let v4 = IPv4Address(address) {
+            let bytes = v4.rawValue
+            let a = bytes[0], b = bytes[1]
+            return a != 0 && a != 10 && a != 127 && a < 224
+                && !(a == 100 && (64...127).contains(b))
+                && !(a == 169 && b == 254) && !(a == 172 && (16...31).contains(b))
+                && !(a == 192 && b == 168) && !(a == 198 && (18...19).contains(b))
+        }
+        guard let v6 = IPv6Address(address) else { return false }
+        return v6.rawValue[0] & 0xe0 == 0x20
+    }
+
+    @concurrent
+    static func checkDestination(_ url: URL) async throws {
+        guard allowed(url), let host = url.host else { throw ReferenceError.link }
+        let addresses = Host(name: host).addresses
+        guard !addresses.isEmpty else { throw ReferenceError.response }
+        guard addresses.allSatisfy(publicAddress) else { throw ReferenceError.link }
+        try Task.checkCancellation()
+    }
+
+    // Parse markup locally. Loading a page never runs scripts or fetches its image candidates.
+    static func candidates(_ data: Data, base: URL) throws -> [URL] {
+        guard data.count <= maxPageBytes else { throw ReferenceError.size }
+        guard data.range(of: Data("<!ENTITY".utf8)) == nil,
+              let document = try? XMLDocument(data: data, options: [.documentTidyHTML, .nodeLoadExternalEntitiesNever]) else {
+            throw ReferenceError.page
+        }
+        var results: [URL] = []
+        var seen = Set<URL>()
+        let root = (try? document.nodes(forXPath: "//base/@href").first?.stringValue)
+            .flatMap { URL(string: $0, relativeTo: base)?.absoluteURL } ?? base
+        for xpath in ["//meta[@property='og:image' or @property='og:image:secure_url' or @name='twitter:image']/@content",
+                      "//img/@src | //img/@data-src", "//img/@srcset | //picture/source/@srcset"] {
+            for node in try document.nodes(forXPath: xpath) {
+                guard var value = node.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { continue }
+                if node.name == "srcset" {
+                    guard let last = value.split(separator: ",").last?.split(whereSeparator: { $0.isWhitespace }).first else { continue }
+                    value = String(last)
+                }
+                guard let url = URL(string: value, relativeTo: root)?.absoluteURL, allowed(url),
+                      !["svg", "ico"].contains(url.pathExtension.lowercased()), seen.insert(url).inserted else { continue }
+                results.append(url)
+                if results.count == 20 { return results }
+            }
+        }
+        guard !results.isEmpty else { throw ReferenceError.page }
+        return results
+    }
+
+    @concurrent
+    package static func link(_ url: URL, imageOnly: Bool = false) async throws -> ReferenceResult {
+        try await checkDestination(url)
+        return try await fetch(url, imageOnly: imageOnly, config: .ephemeral)
+    }
+
+    static func fetch(_ url: URL, imageOnly: Bool, config: URLSessionConfiguration) async throws -> ReferenceResult {
+        guard allowed(url) else { throw ReferenceError.link }
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
+        config.urlCache = nil
+        config.timeoutIntervalForRequest = 15
+        config.timeoutIntervalForResource = 30
+        let session = URLSession(configuration: config, delegate: ReferenceRedirects(), delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        let (stream, response) = try await session.bytes(from: url)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+              let final = http.url, allowed(final) else { throw ReferenceError.response }
+        let page = ["text/html", "application/xhtml+xml"].contains(http.mimeType ?? "")
+        if page && imageOnly { throw ReferenceError.image }
+        let limit = page ? maxPageBytes : maxBytes
+        guard http.expectedContentLength <= limit else { throw ReferenceError.size }
+        var data = Data()
+        for try await byte in stream {
+            guard data.count < limit else { throw ReferenceError.size }
+            data.append(byte)
+        }
+        try Task.checkCancellation()
+        if page { return .page(try candidates(data, base: final)) }
+        return .image(try ReferenceImage(data: data))
+    }
+}
+
+private final class ReferenceRedirects: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest) async -> URLRequest? {
+        guard let target = request.url, (try? await ReferenceLoader.checkDestination(target)) != nil else { return nil }
+        return request
+    }
+}
