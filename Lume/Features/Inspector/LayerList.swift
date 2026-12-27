@@ -40,7 +40,7 @@ struct LayerList: View {
                     .disabled(layer.values.isEmpty)
                 Button("削除", role: .destructive) { editor.edit(.delete(layer.id)) }
             } label: { Image(systemName: "ellipsis") }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("レイヤーの操作")
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().controlHover().help("レイヤーの操作")
             .accessibilityLabel("\(title) の操作")
         }
         .padding(.horizontal, 8).frame(height: 29)

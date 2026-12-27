@@ -21,7 +21,7 @@ struct CropInspector: View {
                 Button("縦横を入れ替える", systemImage: "arrow.left.arrow.right") {
                     session.swap()
                 }
-                .labelStyle(.iconOnly).help("縦横を入れ替える")
+                .labelStyle(.iconOnly).buttonStyle(IconButtonStyle()).help("縦横を入れ替える")
                 .disabled(session.ratio == nil || session.ratio == 1)
             }
             LabeledContent("出力サイズ") {

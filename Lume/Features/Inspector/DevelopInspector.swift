@@ -35,7 +35,7 @@ struct DevelopInspector: View {
                                     .contentShape(Rectangle())
                             }.buttonStyle(.plain)
                             Button("レイヤーを追加", systemImage: "plus") { editor.edit(.add) }
-                                .labelStyle(.iconOnly).buttonStyle(.borderless).help("レイヤーを追加")
+                                .labelStyle(.iconOnly).buttonStyle(IconButtonStyle()).help("レイヤーを追加")
                         }
                     }
                     Divider()

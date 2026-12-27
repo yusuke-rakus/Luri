@@ -23,6 +23,8 @@ struct EditorView: View {
                 NavigationSplitView(columnVisibility: $editor.sidebar) {
             LibraryView(editor: editor, dropTitle: dropTitle)
                 .navigationSplitViewColumnWidth(min: 190, ideal: 220, max: 380)
+                .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+                .sidebarToggleStyle()
         } detail: {
             VStack(spacing: 0) {
                 if let error = editor.saves.errors.values.first {
@@ -44,18 +46,20 @@ struct EditorView: View {
                         Text(result.lastPathComponent).lineLimit(1)
                         Spacer()
                         Button("Finder で表示") { NSWorkspace.shared.activateFileViewerSelecting([result]) }
-                        Button("閉じる", systemImage: "xmark") { editor.exported = nil }.labelStyle(.iconOnly)
+                        Button("閉じる", systemImage: "xmark") { editor.exported = nil }.labelStyle(.iconOnly).buttonStyle(IconButtonStyle())
                     }.padding(12)
                 }
                 if let notice = editor.notice {
                     HStack {
                         Text(notice).font(.callout)
                         Spacer()
-                        Button("閉じる", systemImage: "xmark") { editor.notice = nil }.labelStyle(.iconOnly).buttonStyle(.plain)
+                        Button("閉じる", systemImage: "xmark") { editor.notice = nil }.labelStyle(.iconOnly).buttonStyle(IconButtonStyle())
                     }.padding(12).background(.regularMaterial)
                 }
                 if let group = editor.gridGroup {
                     PhotoGrid(editor: editor, group: group).id(group.id)
+                } else if editor.library.selected == nil {
+                    canvas
                 } else {
                     canvas
                         .inspector(isPresented: $editor.inspector) {
@@ -98,9 +102,14 @@ struct EditorView: View {
                                 .help("JPEG に書き出し（⇧⌘E）")
                         }
                     }
-                    ToolbarItem(placement: .primaryAction) {
-                        Button("調整", systemImage: "sidebar.right") { editor.inspector.toggle() }
-                            .disabled(editor.crop != nil).help("調整パネルを表示・非表示")
+                    if editor.library.selected != nil {
+                        ToolbarItem(placement: .primaryAction) {
+                            InspectorToggleButton(isVisible: editor.inspector) {
+                                editor.inspector.toggle()
+                            }
+                            .disabled(editor.crop != nil)
+                        }
+                        .sharedBackgroundVisibility(.hidden)
                     }
                 }
             }
@@ -131,16 +140,90 @@ struct EditorView: View {
         }
     }
 
+    private var beforeHoldButton: some View {
+        let active = editor.comparison.temporary
+        let accent = appearance.accentColor(for: colorScheme)
+        return Label("編集前", systemImage: active ? "eye.slash" : "eye")
+            .labelStyle(.iconOnly)
+            .frame(width: 22, height: 18)
+            .foregroundStyle(active ? accent : .primary)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background(active ? accent.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 5))
+            .contentShape(Rectangle())
+            .controlHover()
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { _ in
+                        if !editor.comparison.temporary { editor.comparison.temporary = true }
+                    }
+                    .onEnded { _ in
+                        editor.comparison.temporary = false
+                    }
+            )
+            .onDisappear { editor.comparison.temporary = false }
+            .accessibilityElement()
+            .accessibilityLabel("編集前")
+            .accessibilityAddTraits(.isButton)
+            .help("押している間、編集前を表示")
+    }
+
     private func comparisonButton(_ mode: ComparisonState.Mode, _ symbol: String, help: String) -> some View {
         let active = editor.comparison.mode == mode
         let accent = appearance.accentColor(for: colorScheme)
         return Toggle(isOn: Binding(get: { active }, set: { _ in editor.comparison.toggle(mode) })) {
             Label(mode.rawValue, systemImage: symbol).labelStyle(.iconOnly)
+                .frame(width: 34, height: 24)
+                .contentShape(Rectangle())
         }
         .toggleStyle(.button)
-        .tint(active ? accent : nil)
+        .buttonStyle(.plain)
+        .background(active ? accent.opacity(0.18) : .clear, in: .rect(cornerRadius: 5))
+        .controlHover()
         .foregroundStyle(active ? accent : .primary)
         .help(help)
+    }
+
+    private var emptyState: some View {
+        let accent = appearance.accentColor(for: colorScheme)
+        let background = appearance.resolvedBackgroundColor(for: colorScheme)
+        let targeted = dropTitle != nil
+        return VStack(spacing: 20) {
+            Image(systemName: "photo.on.rectangle.angled")
+                .font(.system(size: 54, weight: .regular))
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(accent)
+                .accessibilityHidden(true)
+            VStack(spacing: 6) {
+                Text(dropTitle ?? "写真またはフォルダをドロップ")
+                    .font(.title2.weight(.semibold))
+                Text("JPEG・HEIF・RAW")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            Button(action: editor.open) {
+                HStack(spacing: 12) {
+                    Text("開く…")
+                    Text("⌘O").opacity(0.8).accessibilityHidden(true)
+                }
+                .padding(.horizontal, 6)
+            }
+            .buttonStyle(.glassProminent)
+            .controlSize(.large)
+            .help("写真またはフォルダを開く（⌘O）")
+        }
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, 20)
+        .frame(maxWidth: 460)
+        .padding(.vertical, 40)
+        .background(accent.opacity(targeted ? 0.10 : 0.035), in: .rect(cornerRadius: 20))
+        .overlay {
+            RoundedRectangle(cornerRadius: 20)
+                .strokeBorder(accent.opacity(targeted ? 1 : 0.4), style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(background)
     }
 
     private var canvas: some View {
@@ -166,15 +249,11 @@ struct EditorView: View {
                 } else if editor.loading || editor.library.groups.contains(where: \.scanning) {
                     ProgressView().colorScheme(.dark)
                 } else {
-                    VStack(spacing: 18) {
-                        Image(systemName: "photo.stack").font(.system(size: 44, weight: .light)).foregroundStyle(.white.secondary)
-                        Text("写真またはフォルダをドロップ").font(.title3.weight(.medium)).foregroundStyle(.white)
-                        Button("開く…", action: editor.open).buttonStyle(.glassProminent).controlSize(.large)
-                    }
+                    emptyState
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
             if editor.crop == nil, let size = editor.displaySize {
-                HStack(spacing: 10) {
+                HStack(spacing: 6) {
                     Spacer(minLength: 0)
                     if editor.loading { ProgressView().controlSize(.small) }
                     Button("縮小", systemImage: "minus") { editor.step(0.8) }.labelStyle(.iconOnly).help("縮小")
@@ -195,12 +274,11 @@ struct EditorView: View {
                     Spacer(minLength: 0)
                     if editor.store != nil {
                         HStack(spacing: 6) {
-                            comparisonButton(.before, editor.comparison.mode == .before ? "eye.slash" : "eye",
-                                             help: editor.comparison.mode == .before ? "設定を有効化" : "設定を無効化")
+                            beforeHoldButton
                             comparisonButton(.split, "rectangle.split.2x1", help: ComparisonState.Mode.split.rawValue)
                         }
                     }
-                }.buttonStyle(.borderless).padding(.horizontal, 14).padding(.vertical, 10)
+                }.buttonStyle(IconButtonStyle()).padding(.horizontal, 14).padding(.vertical, 10)
                 if editor.showAssistant, let chat = editor.chat, let store = editor.store {
                     let limit = max(155, availableHeight - 160)
                     let height = min(panelHeight, limit)
