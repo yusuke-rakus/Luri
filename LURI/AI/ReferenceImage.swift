@@ -6,7 +6,6 @@ import UniformTypeIdentifiers
 /// The only representation passed to the model and retained in chat history.
 package struct ReferenceImage: Codable, Equatable, Sendable {
     package let jpeg: Data
-    package static let defaultGoal = "参考画像の色合い、明暗、雰囲気に近づけて現像してください。"
 
     init(data: Data) throws {
         guard data.count <= ReferenceLoader.maxBytes,

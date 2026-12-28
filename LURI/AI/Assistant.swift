@@ -4,16 +4,18 @@ import ImageIO
 import UniformTypeIdentifiers
 
 package protocol AssistantClient: Sendable {
+    func models() async throws -> [AssistantModel]
     func send(_ request: AssistantRequest, conversation: UUID,
               progress: @escaping @Sendable () -> Void) async throws -> AssistantReply
     func shutdown() async
 }
 
 package enum AssistantFailure: Error, LocalizedError {
-    case version, isolation, login, unavailable, limit, timeout, invalid, image, connection
+    case selection, version, isolation, login, unavailable, limit, timeout, invalid, image, connection
 
     package var errorDescription: String? {
         switch self {
+        case .selection: "モデルか推論強度が利用できません。選び直してください。"
         case .version: "Homebrew 版 Codex 0.180.0 が必要です。"
         case .isolation: "Codex の隔離を確認できません。AI の利用を停止しました。"
         case .login: "ターミナルで codex login を実行し、ChatGPT にログインしてください。"
@@ -33,6 +35,7 @@ package struct AssistantRequest: Sendable {
     let raw: Bool
     var context: [[String: String]] = []
     var reference: ReferenceImage?
+    package var inference = InferenceSettings()
 
     // Only complete exchanges. Do not forward status messages, layer IDs or timestamps.
     package static func recentContext(_ messages: [ChatMessage]) -> [[String: String]] {
@@ -81,7 +84,7 @@ package struct AssistantRequest: Sendable {
     @concurrent
     package static func make(image: CIImage, state: Development, histogram: Histogram?,
                              instruction: String, context: [[String: String]] = [],
-                             agent: DevelopmentAgent? = nil, reference: ReferenceImage? = nil) async throws -> Self {
+                             agent: DevelopmentAgent, reference: ReferenceImage? = nil) async throws -> Self {
         try Task.checkCancellation()
         let scale = min(1, 1536 / max(image.extent.width, image.extent.height))
         let resized = image.transformed(by: .init(scaleX: scale, y: scale), highQualityDownsample: true)
@@ -105,15 +108,13 @@ package struct AssistantRequest: Sendable {
         let layers = state.layers.filter(\.enabled).map { layer in
             Dictionary(uniqueKeysWithValues: layer.values.map { ($0.key.rawValue, $0.value) })
         }
-        var payload: [String: Any] = ["instruction": instruction, "layers": layers, "parameters": specs]
+        var payload: [String: Any] = [
+            "instruction": instruction, "layers": layers, "parameters": specs,
+            "autoDevelop": ["pass": agent.pass, "limit": agent.limit]
+        ]
         if reference != nil { payload["referenceImage"] = true }
-        if let agent {
-            payload["autoDevelop"] = ["pass": agent.pass, "limit": agent.limit]
-        }
         if let kelvin = state.initialKelvin { payload["initialKelvin"] = kelvin }
-        let tone = ["明", "暗", "露出", "光", "階調", "白", "黒", "影", "ハイライト", "シャドウ", "コントラスト",
-                    "ヒストグラム", "bright", "dark", "exposure", "light", "shadow", "contrast", "tone", "histogram", "clip"]
-        if let h = histogram, !h.quick, h.count > 0, agent != nil || tone.contains(where: instruction.lowercased().contains) {
+        if let h = histogram, !h.quick, h.count > 0 {
             payload["histogram"] = ["red": h.red, "green": h.green, "blue": h.blue,
                                     "blackPercent": 100 * Double(h.blacks) / Double(h.count),
                                     "whitePercent": 100 * Double(h.whites) / Double(h.count)] as [String: Any]
