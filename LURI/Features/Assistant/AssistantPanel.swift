@@ -9,8 +9,8 @@ struct AssistantPanel: View {
     @ViewState private var confirmClear = false
     @ViewState private var pickingReference = false
     private var canSend: Bool {
-        !store.dragging && !chat.busy && chat.proposal == nil &&
-        (chat.reference != nil || !chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        editor.resolvedInference != nil && chat.ready && !store.dragging && !chat.busy && chat.proposal == nil &&
+        !chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var body: some View {
@@ -18,6 +18,7 @@ struct AssistantPanel: View {
             HStack {
                 Label(store.photo.name, systemImage: "photo").lineLimit(1).truncationMode(.middle)
                 Spacer()
+                if !chat.ready { ProgressView().controlSize(.small) }
                 if chat.busy {
                     ProgressView().controlSize(.small)
                     Text(chat.agentProgress ?? (chat.receiving ? "回答を確認中" : "調整を検討中")).monospacedDigit()
@@ -77,7 +78,7 @@ struct AssistantPanel: View {
                         if let reply = chat.proposal { conflict(reply) }
                         if let error = chat.error {
                             Text(error).foregroundStyle(.secondary)
-                            Button("再試行") { editor.send(retry: true) }.disabled(store.dragging || chat.busy)
+                            Button("再試行") { editor.send(retry: true) }.disabled(editor.resolvedInference == nil || !chat.ready || store.dragging || chat.busy)
                         }
                         Color.clear.frame(height: 1).id("bottom")
                     }.frame(maxWidth: .infinity, alignment: .leading)
@@ -90,6 +91,7 @@ struct AssistantPanel: View {
                 Text("送信時に指示・縮小画像・添付した参考画像・有効な補正値・必要な明るさの集計を Codex 経由で OpenAI に送ります。新しいスレッドには直近3往復まで添えます。自動現像は最大\(editor.agentLimit)回送信して結果を適用します。")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            ModelControls(editor: editor)
             HStack(alignment: .bottom) {
                 Button("参考画像・リンクを追加", systemImage: "paperclip") {
                     focused = false
@@ -119,21 +121,15 @@ struct AssistantPanel: View {
                     .onChange(of: focused) { _, value in editor.inputActive = value }
                     .onDisappear { editor.inputActive = false }
                     .padding(.vertical, 4)
-                Button("自動現像", systemImage: "wand.and.stars") {
-                    focused = false
-                    editor.send(automatic: true)
-                }
-                .buttonStyle(.bordered).controlSize(.small)
-                .disabled(store.dragging || chat.busy || chat.proposal != nil)
-                .help("入力した希望に合わせて最大\(editor.agentLimit)回、縮小画像を送って分析・再評価し、結果を適用します。空欄ならAIにおまかせ。")
                 Button("送信", systemImage: "arrow.up") { editor.send() }
                     .labelStyle(.iconOnly).buttonStyle(.borderedProminent).buttonBorderShape(.circle)
-                    .disabled(!canSend).help("送信（Return）・改行（⇧Return）")
+                    .disabled(!canSend).help("送信して自動現像（Return）・改行（⇧Return）")
             }
             .padding(8).padding(.leading, 4)
             .background(.background, in: .rect(cornerRadius: 15))
             .overlay(RoundedRectangle(cornerRadius: 15).stroke(focused ? AnyShapeStyle(.tint) : AnyShapeStyle(.separator)))
         }.padding(.horizontal, 16).padding(.bottom, 12)
+        .task { await chat.restore() }
     }
 
     @ViewBuilder private func conflict(_ reply: AssistantReply) -> some View {
@@ -152,8 +148,261 @@ struct AssistantPanel: View {
             }.frame(maxWidth: .infinity, alignment: .leading)
         }
         HStack {
-            Button("適用") { chat.apply(reply, editor: editor, store: store) }.disabled(store.dragging)
-            Button("見送る", action: chat.declineProposal)
+            Button("適用") { chat.apply(reply, editor: editor, store: store) }.disabled(editor.resolvedInference == nil || !chat.ready || store.dragging)
+            Button("見送る", action: chat.declineProposal).disabled(!chat.ready)
+        }
+    }
+}
+
+private struct ModelControls: View {
+    @Bindable var editor: Editor
+    @ViewState private var showingOptions = false
+    @ViewState private var choosingModel = false
+    @ViewState private var contentHeight: CGFloat = 72
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var model: AssistantModel? {
+        editor.inference.selectedModel(in: editor.models)
+    }
+
+    private var effortTitle: String {
+        if editor.resolvedInference == nil { return "利用不可" }
+        if let effort = editor.inference.effort { return effort.capitalized }
+        return model?.defaultEffort.capitalized ?? "—"
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if let error = editor.modelError {
+                Text(error).foregroundStyle(.secondary)
+                Button("再読み込み") { Task { await editor.loadModels() } }
+            } else if editor.models.isEmpty {
+                ProgressView()
+                Text("モデルを確認中…").foregroundStyle(.secondary)
+            } else {
+                Button {
+                    choosingModel = model == nil
+                    contentHeight = targetHeight
+                    showingOptions.toggle()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "slider.horizontal.3")
+                        Text(model?.name ?? editor.inference.model ?? "モデル").fontWeight(.medium)
+                        Text("·").foregroundStyle(.tertiary)
+                        // Keep the popover anchor stable as the slider changes the label.
+                        ZStack(alignment: .leading) {
+                            ForEach(model?.efforts ?? [], id: \.self) { effort in
+                                Text(effort.capitalized).hidden()
+                            }
+                            Text(effortTitle)
+                        }
+                        .foregroundStyle(.secondary)
+                        Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.secondary)
+                    }
+                    .lineLimit(1).padding(.horizontal, 4).padding(.vertical, 3)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("モデルと推論強度を選択")
+                .accessibilityLabel("モデルと推論強度")
+                .accessibilityValue("\(model?.name ?? "利用不可")、\(effortTitle)")
+                .popover(isPresented: $showingOptions, arrowEdge: .top) {
+                    options
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .font(.callout).controlSize(.small)
+        .onAppear { Task { await editor.loadModels() } }
+        if !editor.models.isEmpty && editor.resolvedInference == nil {
+            Text(model == nil ? "選択したモデルは利用できません。選び直してください。" :
+                    "このモデルでは選択した推論強度を利用できません。選び直してください。")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private var targetHeight: CGFloat {
+        choosingModel ? min(302, 70 + CGFloat(editor.models.count) * 29) : 72
+    }
+
+    // The native popover measures its content's layout size. Give it each
+    // intermediate height so the window resizes along with the content.
+    private func resizePopover(to target: CGFloat) async {
+        let start = contentHeight
+        guard !reduceMotion, start != target else {
+            contentHeight = target
+            return
+        }
+        let clock = ContinuousClock()
+        let began = clock.now
+        while !Task.isCancelled {
+            let elapsed = began.duration(to: clock.now) / Duration.milliseconds(260)
+            if elapsed >= 1 {
+                contentHeight = target
+                return
+            }
+            let progress = CGFloat(elapsed * elapsed * (3 - 2 * elapsed))
+            contentHeight = start + (target - start) * progress
+            do { try await Task.sleep(for: .milliseconds(8)) }
+            catch { return }
+        }
+    }
+
+    private var options: some View {
+        ZStack {
+            if choosingModel {
+                modelList
+                    .transition(.opacity.combined(with: .move(edge: .trailing)))
+            } else {
+                strengthControls
+                    .transition(.opacity.combined(with: .move(edge: .leading)))
+            }
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: choosingModel)
+        .frame(width: 230, height: contentHeight)
+        .clipped()
+        .padding(12)
+        .buttonStyle(.plain)
+        .task(id: targetHeight) { await resizePopover(to: targetHeight) }
+    }
+
+    private var strengthControls: some View {
+        VStack(spacing: 12) {
+            VStack(spacing: 2) {
+                Text(effortTitle)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.tint)
+                Button {
+                    choosingModel = true
+                } label: {
+                    HStack(spacing: 3) {
+                        Text(model?.name ?? "モデルを選択").lineLimit(1).truncationMode(.middle)
+                        Image(systemName: "chevron.right").font(.system(size: 9))
+                    }
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: 174)
+                    .contentShape(Rectangle())
+                }
+                .help("モデルを選択")
+            }
+            .frame(maxWidth: .infinity)
+            .overlay(alignment: .topTrailing) {
+                if editor.inference.effort != nil {
+                    Button("推論強度を自動に戻す", systemImage: "arrow.counterclockwise") {
+                        editor.inference.effort = nil
+                    }
+                    .labelStyle(.iconOnly).foregroundStyle(.secondary)
+                    .help("自動に戻す（\(model?.defaultEffort.capitalized ?? "—")）")
+                }
+            }
+            if let model {
+                EffortTrack(efforts: model.efforts, selection: $editor.inference.effort,
+                            defaultEffort: model.defaultEffort)
+            }
+        }
+    }
+
+    private var modelList: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("モデルを選択").font(.callout).foregroundStyle(.secondary)
+                .padding(.horizontal, 4)
+            ScrollView {
+                VStack(spacing: 0) {
+                    modelRow(nil, title: "デフォルト")
+                    ForEach(editor.models) { option in
+                        modelRow(option.id, title: option.name)
+                    }
+                }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+    }
+
+    private func modelRow(_ id: String?, title: String) -> some View {
+        let selected = editor.inference.model == id
+        return Button {
+            editor.inference.model = id
+            choosingModel = false
+        } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).lineLimit(1)
+                    if id == nil {
+                        Text("おすすめのモデルセット").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                if selected { Image(systemName: "checkmark").font(.callout) }
+            }
+            .padding(.horizontal, 4)
+            .frame(height: id == nil ? 42 : 29)
+            .contentShape(Rectangle())
+            .controlHover()
+        }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+private struct EffortTrack: View {
+    let efforts: [String]
+    @Binding var selection: String?
+    let defaultEffort: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var index: Int? { efforts.firstIndex(of: selection ?? defaultEffort) }
+
+    private func select(_ position: Int) {
+        guard !efforts.isEmpty else { return }
+        let value = efforts[min(max(0, position), efforts.count - 1)]
+        if selection != value { selection = value }
+    }
+
+    var body: some View {
+        if !efforts.isEmpty {
+            GeometryReader { geometry in
+                let radius: CGFloat = 13
+                let spacing = (geometry.size.width - 2 * radius) / CGFloat(max(1, efforts.count - 1))
+                let center = radius + CGFloat(index ?? 0) * spacing
+                ZStack(alignment: .leading) {
+                    Capsule().fill(.primary.opacity(0.09))
+                    if index != nil {
+                        Capsule().fill(.tint).frame(width: center + radius)
+                    }
+                    ForEach(efforts.indices, id: \.self) { stop in
+                        Circle()
+                            .fill(stop < (index ?? 0) ? Color.white.opacity(0.5) : Color.primary.opacity(0.2))
+                            .frame(width: 4, height: 4)
+                            .offset(x: radius - 2 + CGFloat(stop) * spacing)
+                    }
+                    if index != nil {
+                        Circle().fill(.white).frame(width: 26, height: 26)
+                            .shadow(color: .black.opacity(0.14), radius: 1.5, y: 1)
+                            .offset(x: center - radius)
+                    }
+                }
+                .frame(height: 24)
+                .animation(reduceMotion ? nil : .smooth(duration: 0.14), value: index)
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0).onChanged { gesture in
+                    guard spacing > 0 else { return }
+                    select(Int(((gesture.location.x - radius) / spacing).rounded()))
+                })
+            }
+            .frame(height: 26)
+            .focusable().focusEffectDisabled()
+            .onKeyPress(.leftArrow) { select((index ?? efforts.count) - 1); return .handled }
+            .onKeyPress(.rightArrow) { select((index ?? -1) + 1); return .handled }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("推論強度")
+            .accessibilityValue((selection ?? defaultEffort).capitalized)
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: select((index ?? -1) + 1)
+                case .decrement: select((index ?? efforts.count) - 1)
+                @unknown default: break
+                }
+            }
         }
     }
 }

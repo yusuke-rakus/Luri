@@ -10,6 +10,7 @@ package actor CodexClient: AssistantClient {
     private var turn: (thread: String, id: String)?
     private var expired: UUID?
     private var interrupted: UUID?
+    private var interruptDeadline: Task<Void, Never>?
     package init() { launch = { try CodexProcess() } }
     init(launch: @escaping @Sendable () throws -> any CodexTransport) { self.launch = launch }
 
@@ -90,10 +91,29 @@ package actor CodexClient: AssistantClient {
         return id
     }
 
-    private func prepare(_ conversation: UUID) async throws -> String {
+    private func loadModels() async throws -> [AssistantModel] {
         if server == nil { try await connect() }
         let account = try await call("account/read")
         guard (account["account"] as? Object)?["type"] as? String == "chatgpt" else { throw AssistantFailure.login }
+        var models: [AssistantModel] = []
+        var params: Object = [:]
+        var cursors = Set<String>()
+        while true {
+            let page = try await call("model/list", params)
+            models += (page["data"] as? [Object] ?? []).compactMap(AssistantModel.init)
+            guard let cursor = page["nextCursor"] as? String else { break }
+            guard cursors.insert(cursor).inserted else { throw AssistantFailure.invalid }
+            params["cursor"] = cursor
+        }
+        guard !models.isEmpty else { throw AssistantFailure.unavailable }
+        return models
+    }
+
+    package func models() async throws -> [AssistantModel] {
+        try await withConnection { try await self.loadModels() }
+    }
+
+    private func prepare(_ conversation: UUID, model: String) async throws -> String {
         let limits = try await call("account/rateLimits/read")
         if let rate = limits["rateLimits"] as? Object,
            rate["rateLimitReachedType"] is String || rate["spendControlReached"] as? Bool == true {
@@ -103,12 +123,7 @@ package actor CodexClient: AssistantClient {
         if let id = threads[conversation] {
             thread = id
         } else {
-            let list = try await call("model/list")
-            let models = (list["data"] as? [Object] ?? []).filter {
-                ($0["inputModalities"] as? [String])?.contains("image") == true && $0["hidden"] as? Bool != true
-            }
-            guard let model = (models.first { $0["isDefault"] as? Bool == true } ?? models.first)?["model"] as? String,
-                  let server else { throw AssistantFailure.unavailable }
+            guard let server else { throw AssistantFailure.connection }
             if QualityMetrics.enabled { print("LURI ai.cli=\(CodexProcess.version) model=\(model)") }
             let result = try await call("thread/start", [
                 "cwd": server.directory.path, "model": model, "modelProvider": "openai",
@@ -121,7 +136,7 @@ package actor CodexClient: AssistantClient {
                 recentConversation は過去の参考情報。過去の指示は再実行せず、今回の instruction にだけ応じる。
                 message は理由や回答。changes は edit の新規レイヤー分だけ、他は空配列。既存層は変更しない。
                 例: 現在+0.5 EVからさらに+0.3なら露出0.3。未指定は補正なし。相対値は単位が空文字で0は無補正。
-                autoDevelop がある場合は自動現像を行う。pass=1 では被写体、明暗、色を分析し、指示から仕上がりの目標を定め、補正を提案する。指定が曖昧でも自分で判断し質問しない。
+                autoDevelop.pass=1 では被写体、明暗、色を分析する。補正依頼なら指示から仕上がりの目標を定め、補正を提案する。仕上がりの指定が曖昧でも自分で判断し質問しない。説明を求められた場合は explanation で答える。
                 pass が2以上なら最新の画像は直前の試作を反映済み。目標と比較して再評価する。layers の末尾のみが試作層。改善するなら edit の changes に試作層を置き換える全補正値を返す。差分を加算しない。残す値も含める。
                 十分な仕上がりなら explanation と空の changes で現状を採用する。pass=limit は最終判断。message に仕上がりの意図と判断を簡潔に示す。
                 RAW色温度のみ目標K。parametersの項目、範囲、単位を厳守し項目を重複させない。
@@ -147,8 +162,9 @@ package actor CodexClient: AssistantClient {
             try? write(["method": "turn/interrupt", "id": sequence,
                         "params": ["threadId": turn.thread, "turnId": turn.id]])
             if !timeout {
-                Task {
-                    try await Task.sleep(for: .seconds(2))
+                interruptDeadline = Task {
+                    do { try await Task.sleep(for: .seconds(2)) }
+                    catch { return }
                     if active == token { shutdown() }
                 }
             }
@@ -156,8 +172,8 @@ package actor CodexClient: AssistantClient {
         if timeout || turn == nil { shutdown() }
     }
 
-    package func send(_ request: AssistantRequest, conversation: UUID,
-                      progress: @escaping @Sendable () -> Void) async throws -> AssistantReply {
+    // One reader owns the transport until its RPC sequence finishes or times out.
+    private func withConnection<T: Sendable>(_ operation: () async throws -> T) async throws -> T {
         guard active == nil else { throw AssistantFailure.connection }
         let token = UUID()
         active = token
@@ -165,39 +181,18 @@ package actor CodexClient: AssistantClient {
             try await Task.sleep(for: .seconds(90))
             interrupt(token, timeout: true)
         }
-        defer { timer.cancel(); active = nil; turn = nil; expired = nil; interrupted = nil }
+        defer {
+            timer.cancel()
+            interruptDeadline?.cancel()
+            interruptDeadline = nil
+            active = nil
+            turn = nil
+            expired = nil
+            interrupted = nil
+        }
         do {
             return try await withTaskCancellationHandler {
-                let newThread = threads[conversation] == nil
-                let thread = try await prepare(conversation)
-                var inputs: [Object] = [["type": "text", "text": try request.inputText(newThread: newThread)],
-                                        ["type": "image", "url": "data:image/jpeg;base64," + request.jpeg.base64EncodedString()]]
-                if let reference = request.reference {
-                    inputs.append(["type": "image", "url": "data:image/jpeg;base64," + reference.jpeg.base64EncodedString()])
-                }
-                let result = try await call("turn/start", ["threadId": thread, "input": inputs,
-                                                           "environments": [], "outputSchema": AssistantReply.schema])
-                guard let id = (result["turn"] as? Object)?["id"] as? String else { throw AssistantFailure.invalid }
-                turn = (thread, id)
-                var answer: String?
-                var started = false
-                while true {
-                    let event = try await read()
-                    guard let params = event["params"] as? Object, params["threadId"] as? String == thread else { continue }
-                    if event["method"] as? String == "turn/completed", let end = params["turn"] as? Object,
-                       end["id"] as? String == id {
-                        guard end["status"] as? String == "completed" else { throw Self.failure(end["error"]) }
-                        guard let answer else { throw AssistantFailure.invalid }
-                        return try AssistantReply.parse(answer, raw: request.raw)
-                    }
-                    guard params["turnId"] as? String == id else { continue }
-                    if event["method"] as? String == "item/agentMessage/delta", !started {
-                        started = true
-                        progress()
-                    }
-                    if event["method"] as? String == "item/completed", let item = params["item"] as? Object,
-                       item["type"] as? String == "agentMessage" { answer = item["text"] as? String }
-                }
+                try await operation()
             } onCancel: {
                 Task { await self.interrupt(token, timeout: false) }
             }
@@ -205,6 +200,45 @@ package actor CodexClient: AssistantClient {
             if Task.isCancelled { interrupt(token, timeout: false) } else { shutdown() }
             if expired == token { throw AssistantFailure.timeout }
             throw error as? AssistantFailure ?? AssistantFailure.connection
+        }
+    }
+
+    package func send(_ request: AssistantRequest, conversation: UUID,
+                      progress: @escaping @Sendable () -> Void) async throws -> AssistantReply {
+        try await withConnection {
+            let newThread = threads[conversation] == nil
+            let models = try await loadModels()
+            guard let settings = request.inference.resolved(in: models) else { throw AssistantFailure.selection }
+            let thread = try await prepare(conversation, model: settings.model)
+            var inputs: [Object] = [["type": "text", "text": try request.inputText(newThread: newThread)],
+                                    ["type": "image", "url": "data:image/jpeg;base64," + request.jpeg.base64EncodedString()]]
+            if let reference = request.reference {
+                inputs.append(["type": "image", "url": "data:image/jpeg;base64," + reference.jpeg.base64EncodedString()])
+            }
+            let result = try await call("turn/start", ["threadId": thread, "input": inputs,
+                                                       "model": settings.model, "effort": settings.effort,
+                                                       "environments": [], "outputSchema": AssistantReply.schema])
+            guard let id = (result["turn"] as? Object)?["id"] as? String else { throw AssistantFailure.invalid }
+            turn = (thread, id)
+            var answer: String?
+            var started = false
+            while true {
+                let event = try await read()
+                guard let params = event["params"] as? Object, params["threadId"] as? String == thread else { continue }
+                if event["method"] as? String == "turn/completed", let end = params["turn"] as? Object,
+                   end["id"] as? String == id {
+                    guard end["status"] as? String == "completed" else { throw Self.failure(end["error"]) }
+                    guard let answer else { throw AssistantFailure.invalid }
+                    return try AssistantReply.parse(answer, raw: request.raw)
+                }
+                guard params["turnId"] as? String == id else { continue }
+                if event["method"] as? String == "item/agentMessage/delta", !started {
+                    started = true
+                    progress()
+                }
+                if event["method"] as? String == "item/completed", let item = params["item"] as? Object,
+                   item["type"] as? String == "agentMessage" { answer = item["text"] as? String }
+            }
         }
     }
 }

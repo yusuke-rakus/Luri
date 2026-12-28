@@ -9,7 +9,7 @@ struct EditorView: View {
     @ViewState private var dropTitle: String?
     @ViewState private var folderDrag: FolderDrag?
 
-    @ViewState private var panelHeight: CGFloat = 245
+    @ViewState private var panelHeight: CGFloat = 285
     @ViewState private var availableHeight: CGFloat = 600
     @ViewState private var dragStart: CGFloat?
 
@@ -326,7 +326,7 @@ struct EditorView: View {
                     }
                 }.buttonStyle(IconButtonStyle()).padding(.horizontal, 14).padding(.vertical, 10)
                 if editor.showAssistant, let chat = editor.chat, let store = editor.store {
-                    let limit = max(155, availableHeight - 160)
+                    let limit = max(205, availableHeight - 160)
                     let height = min(panelHeight, limit)
                     VStack(spacing: 0) {
                         ZStack {
@@ -335,7 +335,7 @@ struct EditorView: View {
                         }.frame(height: 12).contentShape(Rectangle())
                         .gesture(DragGesture(coordinateSpace: .global).onChanged { drag in
                             if dragStart == nil { dragStart = height }
-                            panelHeight = min(limit, max(155, (dragStart ?? height) - drag.translation.height))
+                            panelHeight = min(limit, max(205, (dragStart ?? height) - drag.translation.height))
                         }.onEnded { _ in dragStart = nil })
                         AssistantPanel(editor: editor, store: store, chat: chat)
                             .id(chat.id).frame(height: height)

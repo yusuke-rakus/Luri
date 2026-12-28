@@ -4,7 +4,6 @@ import Foundation
 package struct DevelopmentAgent: Sendable {
     package static let limits = 2...10
     package static let defaultLimit = 3
-    package static let defaultGoal = "写真を分析して被写体の魅力を引き出す自然な仕上がりを決め、自動で現像してください。"
 
     private let original: Development
     package let limit: Int

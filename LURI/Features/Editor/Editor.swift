@@ -7,7 +7,9 @@ import LURICore
 final class Editor {
     let saves: SaveQueue
     let assistant: any AssistantClient
-    var showAssistant = false
+    var showAssistant = false {
+        didSet { if !showAssistant { chat?.releaseHistory() } }
+    }
     var showSettings = false
     var disclosed = false
     private var conversations: [FileID: Conversation] = [:]
@@ -17,22 +19,52 @@ final class Editor {
         return conversations[store.photo.id]
     }
 
+    var inference: InferenceSettings {
+        didSet {
+            defaults.set(inference.model, forKey: "assistantModel")
+            defaults.set(inference.effort, forKey: "assistantEffort")
+        }
+    }
+    private(set) var models: [AssistantModel] = []
+    private(set) var modelError: String?
+    private(set) var loadingModels = false
+
+    var resolvedInference: InferenceSettings? {
+        guard !loadingModels, let value = inference.resolved(in: models) else { return nil }
+        return InferenceSettings(model: value.model, effort: value.effort)
+    }
+
+    func loadModels() async {
+        guard !loadingModels, chat?.busy != true || models.isEmpty else { return }
+        loadingModels = true
+        models = []
+        modelError = nil
+        defer { loadingModels = false }
+        do {
+            models = try await assistant.models()
+        } catch {
+            modelError = error.localizedDescription
+        }
+    }
+
+    func invalidateModels() {
+        models = []
+        Task { await loadModels() }
+    }
+
     var agentLimit: Int {
         didSet { defaults.set(agentLimit, forKey: "agentLimit") }
     }
 
-    func send(retry: Bool = false, automatic: Bool = false) {
-        guard crop == nil, let store, let chat, let renderer else { return }
+    func send(retry: Bool = false) {
+        guard crop == nil, let store, let chat, chat.ready, let renderer, let resolvedInference else { return }
         let stats = analyzedState?.revision == store.current.revision ? histogram : nil
-        let auto = retry ? chat.retryAutomatic : automatic
-        var text = retry ? chat.retry ?? "" : chat.draft
-        if !retry && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            if chat.reference != nil { text = ReferenceImage.defaultGoal }
-            else if auto { text = DevelopmentAgent.defaultGoal }
-        }
+        let text = (retry ? chat.retry ?? "" : chat.draft).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
         if !retry { chat.retry = nil }
         disclosed = true
-        chat.start(text, editor: self, store: store, renderer: renderer, histogram: stats, client: assistant, agentLimit: auto ? agentLimit : nil)
+        chat.start(text, editor: self, store: store, renderer: renderer, histogram: stats, client: assistant,
+                   inference: resolvedInference, agentLimit: agentLimit)
     }
     var exportTask: Task<Void, Never>?
     var exported: URL?
@@ -128,7 +160,10 @@ final class Editor {
     }
 
     private func clearPreview() {
-        if let session = activeSession { conversations[session.photo.id]?.stop() }
+        if let session = activeSession, let chat = conversations[session.photo.id] {
+            chat.stop()
+            chat.releaseHistory()
+        }
         presentation = nil
         dragSeries = nil
         analyzedState = nil
@@ -303,6 +338,8 @@ final class Editor {
 
     init(defaults: UserDefaults = .standard, repository: EditRepository = EditRepository(),
          assistant: any AssistantClient = CodexClient(), libraryRepository: LibraryRepository? = nil) {
+        inference = InferenceSettings(model: defaults.string(forKey: "assistantModel"),
+                                      effort: defaults.string(forKey: "assistantEffort"))
         self.assistant = assistant
         self.libraryRepository = libraryRepository
         saves = SaveQueue(repository)

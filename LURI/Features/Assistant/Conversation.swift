@@ -13,16 +13,39 @@ final class Conversation {
     private var history: ConversationHistory?
     private var savedCount = 0
 
+    private let photo: Photo
+    private let repository: LibraryRepository?
+    private(set) var ready: Bool
+
     init(photo: Photo, repository: LibraryRepository?) {
-        guard let repository else { return }
+        self.photo = photo
+        self.repository = repository
+        ready = repository == nil
+    }
+
+    func restore() async {
+        guard !ready, let repository else { return }
         do {
-            let history = try ConversationHistory(repository: repository, photo: photo)
-            messages = try history.load()
-            savedCount = messages.count
+            let (history, saved) = try await ConversationHistory.restore(repository: repository, photo: photo)
+            guard !Task.isCancelled, !ready else { return }
+            messages = saved
+            savedCount = saved.count
             self.history = history
+            storageError = nil
         } catch {
+            guard !Task.isCancelled, !ready else { return }
             storageError = "会話を復元できません。今回はこの写真の会話を保存しません。"
         }
+        ready = true
+    }
+
+    // Drafts, proposals, retries and the live thread survive switching photos.
+    func releaseHistory() {
+        guard history != nil, !busy, savedCount == messages.count else { return }
+        messages = []
+        savedCount = 0
+        history = nil
+        ready = false
     }
 
     private func record(_ text: String, role: ChatMessage.Role, layer: UUID? = nil, reference: ReferenceImage? = nil) {
@@ -46,7 +69,7 @@ final class Conversation {
     var canRetrySave: Bool { history != nil && savedCount < messages.count }
 
     func clearHistory() {
-        guard !busy else { return }
+        guard ready, !busy else { return }
         do {
             try history?.clear()
             messages.removeAll()
@@ -73,7 +96,6 @@ final class Conversation {
     var proposal: AssistantReply?
     var error: String?
     var retry: String?
-    private(set) var retryAutomatic = false
     private(set) var agentProgress: String?
     var receiving = false
     var highlighted: UUID?
@@ -91,9 +113,10 @@ final class Conversation {
     }
 
     func start(_ text: String, editor: Editor, store: EditorStore, renderer: PreviewRenderer,
-               histogram: Histogram?, client: any AssistantClient, agentLimit: Int? = nil) {
+               histogram: Histogram?, client: any AssistantClient,
+               inference: InferenceSettings, agentLimit: Int) {
         let instruction = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !busy, !store.dragging, proposal == nil, !instruction.isEmpty else { return }
+        guard ready, !busy, !store.dragging, proposal == nil, !instruction.isEmpty else { return }
         let state = store.current
         let requestID = UUID()
         token = requestID
@@ -107,31 +130,35 @@ final class Conversation {
         retryReference = nil
         retry = nil
         let context = AssistantRequest.recentContext(messages)
-        record(agentLimit == nil ? instruction : "自動現像：\(instruction)", role: .user, reference: attachment)
+        record(instruction, role: .user, reference: attachment)
         task = Task { [self, weak editor] in
             defer {
-                if token == requestID { token = nil; task = nil; agentProgress = nil }
+                if token == requestID {
+                    token = nil
+                    task = nil
+                    agentProgress = nil
+                    if editor?.showAssistant == false { releaseHistory() }
+                }
             }
             do {
-                var agent = agentLimit.map { DevelopmentAgent(original: state, limit: $0) }
+                var agent = DevelopmentAgent(original: state, limit: agentLimit)
                 let analyzer = Analyzer()
                 while true {
                     try Task.checkCancellation()
                     receiving = false
-                    if let agent {
-                        let stage = agent.pass == 1 ? "分析中" : "再評価中"
-                        agentProgress = "\(stage)  \(agent.pass) / \(agent.limit)"
-                    }
-                    let preview = agent?.preview ?? state
+                    let stage = agent.pass == 1 ? "分析中" : "再評価中"
+                    agentProgress = "\(stage)  \(agent.pass) / \(agent.limit)"
+                    let preview = agent.preview
                     let image = try await renderer.render(preview)
                     var stats = histogram
-                    if let agent, agent.pass > 1 || stats == nil {
+                    if agent.pass > 1 || stats == nil {
                         stats = try await analyzer.analyze(image, quick: false)
                     }
-                    let input = try await AssistantRequest.make(image: image, state: preview, histogram: stats,
+                    var input = try await AssistantRequest.make(image: image, state: preview, histogram: stats,
                                                                 instruction: instruction, context: context, agent: agent, reference: attachment)
                     try Task.checkCancellation()
                     guard editor?.store === store, token == requestID else { return }
+                    input.inference = inference
                     let timer = QualityMetrics.Timer()
                     timer?.mark("ai.connect")
                     let response = try await client.send(input, conversation: id) { [weak self] in
@@ -142,13 +169,7 @@ final class Conversation {
                     }
                     guard let editor, editor.store === store, token == requestID, !Task.isCancelled else { return }
                     timer?.mark("ai.result")
-                    let reply: AssistantReply
-                    if agent != nil {
-                        guard let final = try agent?.evaluate(response) else { continue }
-                        reply = final
-                    } else {
-                        reply = response
-                    }
+                    guard let reply = try agent.evaluate(response) else { continue }
                     if reply.changes.isEmpty {
                         record(reply.message, role: .assistant)
                     } else if store.dragging || store.current.revision != state.revision {
@@ -161,10 +182,12 @@ final class Conversation {
                 }
             } catch {
                 guard token == requestID, !Task.isCancelled else { return }
+                if let failure = error as? AssistantFailure, failure == .selection || failure == .unavailable {
+                    editor?.invalidateModels()
+                }
                 self.error = (error as? AssistantFailure ?? .connection).localizedDescription
                 record("送信に失敗しました。", role: .notice)
                 retryReference = attachment
-                retryAutomatic = agentLimit != nil
                 retry = instruction
             }
         }
