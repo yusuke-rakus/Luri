@@ -172,10 +172,15 @@ package actor Thumbnails {
         let photo: Photo
         let image: CGImage
         let edge: Int
+        let edits: Development?
 
-        let revision: Int
-        init(photo: Photo, image: CGImage, edge: Int, revision: Int) {
-            self.revision = revision
+        func matches(_ state: Development?) -> Bool {
+            guard let state else { return edits == nil }
+            return edits?.hasSameRendering(as: state) == true
+        }
+
+        init(photo: Photo, image: CGImage, edge: Int, edits: Development?) {
+            self.edits = edits
             self.photo = photo
             self.image = image
             self.edge = edge
@@ -186,15 +191,15 @@ package actor Thumbnails {
     package init() { cache.totalCostLimit = 64 * 1024 * 1024 }
 
     package func image(_ photo: Photo, edge: Int, edits: Development? = nil) throws -> CGImage {
-        let revision = edits?.revision ?? 0
+        let adjusted = edits?.adjusted == true ? edits : nil
         try Task.checkCancellation()
         let key = photo.url as NSURL
         if photo.modified != nil, let entry = cache.object(forKey: key), entry.photo == photo,
-           entry.revision == revision, entry.edge >= edge {
+           entry.edge >= edge, entry.matches(adjusted) {
             return entry.image
         }
         let result = try autoreleasepool {
-            guard let edits, edits.adjusted else { return try Imaging.thumbnail(photo.url, edge: edge) }
+            guard let edits = adjusted else { return try Imaging.thumbnail(photo.url, edge: edge) }
             let source: CIImage
             var baseline: RawBaseline?
             let decodeEdge = edits.crop.map {
@@ -218,7 +223,7 @@ package actor Thumbnails {
             return cg
         }
         try Task.checkCancellation()
-        cache.setObject(Entry(photo: photo, image: result, edge: edge, revision: revision), forKey: key, cost: result.bytesPerRow * result.height)
+        cache.setObject(Entry(photo: photo, image: result, edge: edge, edits: adjusted), forKey: key, cost: result.bytesPerRow * result.height)
         return result
     }
 }
