@@ -59,7 +59,10 @@ package struct Development: Equatable, Sendable {
     package var adjusted: Bool { crop != nil || layers.contains { $0.enabled && !$0.values.isEmpty } }
 
     package func value(_ key: Adjustment, at index: Int) -> Double {
-        if let value = layers[index].values[key] { return value }
+        layers[index].values[key] ?? inheritedValue(key, at: index)
+    }
+
+    package func inheritedValue(_ key: Adjustment, at index: Int) -> Double {
         guard key == .temperature, let initialKelvin else { return 0 }
         for layer in layers[..<index].reversed() where layer.enabled {
             if let value = layer.values[key] { return value }
