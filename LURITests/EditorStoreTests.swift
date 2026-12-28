@@ -52,8 +52,6 @@ import Testing
     store.apply(.set(id, .temperature, 20, .relative))
     #expect(store.finishDrag())
     #expect(store.committed == store.current)
-    store.apply(.resetAll)
-    #expect(!store.committed.adjusted)
 }
 
 @Test @MainActor func numericAndDragHaveTheSameResult() {

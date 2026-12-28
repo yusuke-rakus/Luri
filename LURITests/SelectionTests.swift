@@ -233,7 +233,6 @@ private func settle(_ editor: Editor) async throws {
     editor.edit(.move(store.selected, 0))
     let saved = store.current.layers
     editor.edit(.delete(store.selected))
-    editor.edit(.resetAll)
     editor.select(Photo(b))
     try await settle(editor)
     #expect(editor.store?.canUndo == false)
@@ -242,7 +241,6 @@ private func settle(_ editor: Editor) async throws {
     editor.history(redo: false)
     editor.history(redo: false)
     #expect(store.current.layers == saved)
-    editor.history(redo: false)
     #expect(store.current.layers == Array(saved.reversed()))
     editor.history(redo: true)
     await editor.saves.flush()
@@ -301,7 +299,7 @@ private func settle(_ editor: Editor) async throws {
     restarted.showWhites = true
     let output = dir.appending(path: "export.jpg")
     let snapshot = JPEGExport(photo: photo, state: store.committed, destination: output, quality: 90)
-    restarted.edit(.resetAll)
+    restarted.edit(.reset(store.current.layers[0].id, nil))
     try await snapshot.write()
     await restarted.saves.flush()
     let frame = try await Decoder().load(Photo(output), quick: false)

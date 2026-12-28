@@ -17,9 +17,10 @@ struct DevelopInspector: View {
                     HistogramView(editor: editor)
                     Button(action: editor.beginCrop) {
                         Label("クロップ", systemImage: "crop")
-                            .frame(maxWidth: .infinity)
+                            .foregroundStyle(.primary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(IconButtonStyle())
                     .disabled(!editor.canCrop)
                     .help("トリミング（R）")
                     Divider()
@@ -42,9 +43,6 @@ struct DevelopInspector: View {
                     adjustments("ライト", Array(Adjustment.allCases.prefix(6)), store, $light)
                     Divider()
                     adjustments("カラー", Array(Adjustment.allCases.dropFirst(6)), store, $color)
-                    Divider()
-                    Button("すべてリセット", systemImage: "arrow.counterclockwise") { editor.edit(.resetAll) }
-                        .buttonStyle(.borderless).frame(maxWidth: .infinity, alignment: .trailing)
                     Divider()
                 }
                 if editor.library.selected != nil {
