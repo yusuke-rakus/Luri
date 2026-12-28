@@ -2,22 +2,26 @@ import SwiftUI
 import LURICore
 
 struct HistogramView: View {
+    private static let red = Color(red: 0.66, green: 0.32, blue: 0.30)
+    private static let green = Color(red: 0.24, green: 0.55, blue: 0.25)
+    private static let blue = Color(red: 0.20, green: 0.33, blue: 0.58)
+
     @Bindable var editor: Editor
 
     var body: some View {
         let stats = editor.histogram
         VStack(spacing: 8) {
             HStack(spacing: 0) {
-                warning("黒つぶれ", count: stats?.blacks, active: $editor.showBlacks, color: .blue)
+                warning("黒つぶれ", count: stats?.blacks, active: $editor.showBlacks, color: Self.blue)
                 Spacer(minLength: 4)
-                warning("白飛び", count: stats?.whites, active: $editor.showWhites, color: .red)
+                warning("白飛び", count: stats?.whites, active: $editor.showWhites, color: Self.red)
             }
             Canvas { context, size in
                 guard let stats else { return }
                 let channels = [stats.red, stats.green, stats.blue]
                 let maximum = CGFloat(max(1, channels.compactMap { $0.max() }.max() ?? 1))
-                context.blendMode = .screen
-                for (values, color) in zip(channels, [Color.red, .green, .blue]) {
+                let colors = [Self.red, Self.green, Self.blue]
+                for (values, color) in zip(channels, colors) {
                     var path = Path()
                     path.move(to: CGPoint(x: 0, y: size.height))
                     for (i, n) in values.enumerated() {
@@ -25,12 +29,12 @@ struct HistogramView: View {
                                                  y: size.height - (size.height - 3) * sqrt(CGFloat(n) / maximum)))
                     }
                     path.addLine(to: CGPoint(x: size.width, y: size.height))
-                    context.fill(path, with: .color(color.opacity(0.55)))
-                    context.stroke(path, with: .color(color), lineWidth: 1)
+                    context.fill(path, with: .color(color.opacity(0.52)))
+                    context.stroke(path, with: .color(color.opacity(0.75)), lineWidth: 1)
                 }
             }
             .frame(height: 78)
-            .background(Color(white: 0.12))
+            .background(Color(white: 0.105))
             .clipShape(.rect(cornerRadius: 6))
             .accessibilityLabel("RGB ヒストグラム")
         }
