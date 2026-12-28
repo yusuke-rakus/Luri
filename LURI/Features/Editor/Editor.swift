@@ -11,7 +11,7 @@ final class Editor {
     var showSettings = false
     var disclosed = false
     private var conversations: [FileID: Conversation] = [:]
-    private var statsKey: (FileID, Int)?
+    @ObservationIgnored private var analyzedState: Development?
     var chat: Conversation? {
         guard let store else { return nil }
         return conversations[store.photo.id]
@@ -23,7 +23,7 @@ final class Editor {
 
     func send(retry: Bool = false, automatic: Bool = false) {
         guard crop == nil, let store, let chat, let renderer else { return }
-        let stats = statsKey?.0 == store.photo.id && statsKey?.1 == store.current.revision ? histogram : nil
+        let stats = analyzedState?.revision == store.current.revision ? histogram : nil
         let auto = retry ? chat.retryAutomatic : automatic
         var text = retry ? chat.retry ?? "" : chat.draft
         if !retry && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -131,7 +131,7 @@ final class Editor {
         if let session = activeSession { conversations[session.photo.id]?.stop() }
         presentation = nil
         dragSeries = nil
-        statsKey = nil
+        analyzedState = nil
         comparison = ComparisonState()
         activeSession?.finishDrag()
         activeSession = nil
@@ -150,10 +150,15 @@ final class Editor {
 
     private func refreshPreview(_ store: EditorStore, sample: PresentationSample? = nil) {
         guard let renderer, let request = library.request else { return }
+        let state = store.current
+        if !store.dragging, let analyzedState, state.hasSameRendering(as: analyzedState) {
+            self.analyzedState = state
+            return
+        }
         preview?.cancel()
         analysis?.cancel()
+        analyzedState = nil
         histogram = nil
-        let state = store.current
         if store.dragging, let dragPreview {
             presentation = sample
             let result = dragPreview.render(state)
@@ -186,7 +191,7 @@ final class Editor {
             analysis = nil
             guard self.store === store, store.dragging == quick,
                   store.current.revision == state.revision else { return }
-            statsKey = (store.photo.id, state.revision)
+            if !quick, stats != nil { analyzedState = state }
             histogram = stats
         }
     }

@@ -52,3 +52,29 @@ import LURICore
     #expect(sample(try #require(editor.developed)) == original)
     await editor.saves.flush()
 }
+
+@Test @MainActor func emptyLayersPreserveAnalysisAndUndo() async throws {
+    let folder = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let url = folder.appending(path: "photo.jpg")
+    try makeFixture(url, type: .jpeg)
+    let repo = EditRepository(directory: folder.appending(path: "settings"))
+    let editor = Editor(repository: repo)
+    editor.add([url])
+    try await waitForPreview { editor.histogram?.quick == false }
+    let store = try #require(editor.store)
+    let mask = try #require(editor.histogram?.mask)
+    let preview = try #require(editor.fullPreview)
+    editor.edit(.add)
+    editor.edit(.toggle(store.selected))
+    editor.history(redo: false)
+    #expect(store.canRedo && store.current.layers.count == 2)
+    #expect(editor.histogram?.mask === mask && editor.fullPreview === preview)
+    await editor.saves.flush()
+    #expect(try await repo.load(store.photo)?.layers == store.current.layers)
+    editor.edit(.set(store.selected, .exposure, -1, .ev))
+    #expect(editor.histogram == nil)
+    try await waitForPreview { editor.histogram?.quick == false }
+    #expect(editor.histogram?.mask !== mask)
+    await editor.saves.flush()
+}
