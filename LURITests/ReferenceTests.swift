@@ -10,7 +10,7 @@ private final class ReferenceProtocol: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
     override func startLoading() {
         let url = request.url!
-        let page = url.path == "/album"
+        let page = url.path == "/album" || url.path == "/oversize"
         let data: Data
         if page {
             data = Data("""
@@ -26,7 +26,11 @@ private final class ReferenceProtocol: URLProtocol, @unchecked Sendable {
         let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
                                        headerFields: ["Content-Type": page ? "text/html" : "image/jpeg"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: data)
+        if url.path == "/oversize" {
+            client?.urlProtocol(self, didLoad: Data(count: ReferenceLoader.maxPageBytes))
+        }
+        client?.urlProtocol(self, didLoad: data.prefix(data.count / 2))
+        client?.urlProtocol(self, didLoad: data.suffix(data.count - data.count / 2))
         client?.urlProtocolDidFinishLoading(self)
     }
 }
@@ -35,6 +39,10 @@ private final class ReferenceProtocol: URLProtocol, @unchecked Sendable {
     let config = URLSessionConfiguration.ephemeral
     config.protocolClasses = [ReferenceProtocol.self]
     let page = try #require(URL(string: "https://example.org/album"))
+    let oversized = try #require(URL(string: "https://example.org/oversize"))
+    await #expect(throws: ReferenceError.size) {
+        try await ReferenceLoader.fetch(oversized, imageOnly: false, config: config)
+    }
     let result = try await ReferenceLoader.fetch(page, imageOnly: false, config: config)
     guard case .page(let urls) = result else { Issue.record("Expected candidates"); return }
     #expect(urls.map(\.absoluteString) == ["https://example.org/photos/sun.jpg?a=1&b=2", "https://cdn.example.org/night.jpg"])
