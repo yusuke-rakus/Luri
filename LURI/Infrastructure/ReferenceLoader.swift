@@ -98,27 +98,75 @@ package enum ReferenceLoader {
         config.urlCache = nil
         config.timeoutIntervalForRequest = 15
         config.timeoutIntervalForResource = 30
-        let session = URLSession(configuration: config, delegate: ReferenceRedirects(), delegateQueue: nil)
+        let (stream, result) = AsyncThrowingStream<ReferenceTransfer.Payload, Error>.makeStream()
+        let delegate = ReferenceTransfer(imageOnly: imageOnly, result: result)
+        let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
-        let (stream, response) = try await session.bytes(from: url)
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-              let final = http.url, allowed(final) else { throw ReferenceError.response }
-        let page = ["text/html", "application/xhtml+xml"].contains(http.mimeType ?? "")
-        if page && imageOnly { throw ReferenceError.image }
-        let limit = page ? maxPageBytes : maxBytes
-        guard http.expectedContentLength <= limit else { throw ReferenceError.size }
-        var data = Data()
-        for try await byte in stream {
-            guard data.count < limit else { throw ReferenceError.size }
-            data.append(byte)
-        }
         try Task.checkCancellation()
-        if page { return .page(try candidates(data, base: final)) }
-        return .image(try ReferenceImage(data: data))
+        session.dataTask(with: url).resume()
+        var iterator = stream.makeAsyncIterator()
+        guard let payload = try await iterator.next() else { throw CancellationError() }
+        try Task.checkCancellation()
+        if let base = payload.page { return .page(try candidates(payload.data, base: base)) }
+        return .image(try ReferenceImage(data: payload.data))
     }
 }
 
-private final class ReferenceRedirects: NSObject, URLSessionTaskDelegate {
+// One transfer per session. URLSession's serial delegate queue owns the mutable buffer.
+private final class ReferenceTransfer: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    struct Payload: Sendable {
+        let data: Data
+        let page: URL?
+    }
+
+    private let imageOnly: Bool
+    private let result: AsyncThrowingStream<Payload, Error>.Continuation
+    private var page: URL?
+    private var limit = 0
+    private var data = Data()
+
+    init(imageOnly: Bool, result: AsyncThrowingStream<Payload, Error>.Continuation) {
+        self.imageOnly = imageOnly
+        self.result = result
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                    completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+              let final = http.url, ReferenceLoader.allowed(final) else {
+            result.finish(throwing: ReferenceError.response)
+            return completionHandler(.cancel)
+        }
+        if ["text/html", "application/xhtml+xml"].contains(http.mimeType ?? "") {
+            guard !imageOnly else {
+                result.finish(throwing: ReferenceError.image)
+                return completionHandler(.cancel)
+            }
+            page = final
+        }
+        limit = page == nil ? ReferenceLoader.maxBytes : ReferenceLoader.maxPageBytes
+        guard http.expectedContentLength <= limit else {
+            result.finish(throwing: ReferenceError.size)
+            return completionHandler(.cancel)
+        }
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive chunk: Data) {
+        guard chunk.count <= limit - data.count else {
+            result.finish(throwing: ReferenceError.size)
+            dataTask.cancel()
+            return
+        }
+        data.append(chunk)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let error { result.finish(throwing: error); return }
+        result.yield(Payload(data: data, page: page))
+        result.finish()
+    }
+
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest) async -> URLRequest? {
         guard let target = request.url, (try? await ReferenceLoader.checkDestination(target)) != nil else { return nil }
