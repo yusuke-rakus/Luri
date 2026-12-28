@@ -46,7 +46,7 @@ package enum Edit: Sendable {
     case addAI([Adjustment: Double])
     case add, delete(UUID), move(UUID, Int), toggle(UUID)
     case set(UUID, Adjustment, Double, Adjustment.Unit)
-    case reset(UUID, Adjustment?), resetAll
+    case reset(UUID, Adjustment?)
 }
 
 package struct Development: Equatable, Sendable {

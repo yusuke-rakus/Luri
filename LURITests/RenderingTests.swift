@@ -20,7 +20,7 @@ import Testing
     store.apply(.add)
     let same = try await cache.image(photo, edge: 48, edits: store.committed)
     #expect(same === large)
-    store.apply(.resetAll)
+    store.apply(.reset(adjustedLayer, nil))
     let restored = try await cache.image(photo, edge: 48, edits: store.committed)
     #expect(sample(CIImage(cgImage: restored)) == sample(CIImage(cgImage: source)))
 }

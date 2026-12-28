@@ -112,11 +112,6 @@ package final class EditorStore {
         case .setCrop(let rect):
             guard rect?.valid != false else { return false }
             crop = rect?.selection
-        case .resetAll:
-            crop = nil
-            let layer = AdjustmentLayer()
-            layers = [layer]
-            selected = layer.id
         case .delete(let id):
             guard let i = layers.firstIndex(where: { $0.id == id }) else { return false }
             layers.remove(at: i)
