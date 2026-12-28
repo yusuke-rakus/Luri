@@ -20,7 +20,7 @@ package struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
     }
 }
 
-package struct ConversationHistory {
+package struct ConversationHistory: Sendable {
     private let repository: LibraryRepository
     private let key: String
 
@@ -55,11 +55,19 @@ package struct ConversationHistory {
         }
     }
 
+    @concurrent
+    package static func restore(repository: LibraryRepository, photo: Photo) async throws -> (Self, [ChatMessage]) {
+        try Task.checkCancellation()
+        let history = try Self(repository: repository, photo: photo)
+        return (history, try history.load())
+    }
+
     package func load() throws -> [ChatMessage] {
         try query("SELECT message FROM chat_messages WHERE photo = ? ORDER BY sequence") { statement in
             var result: [ChatMessage] = []
             let decoder = JSONDecoder()
             while true {
+                try Task.checkCancellation()
                 let step = sqlite3_step(statement)
                 if step == SQLITE_DONE { return result }
                 guard step == SQLITE_ROW, let bytes = sqlite3_column_text(statement, 0) else {

@@ -108,7 +108,8 @@ private func verifyCropOutputs(_ url: URL, _ dir: URL) async throws {
     #expect(preview.extent.size == crop.size)
     let thumb = try await Thumbnails().image(photo, edge: 110, edits: state)
     #expect(thumb.width == 80 && thumb.height == 110)
-    let request = try await AssistantRequest.make(image: preview, state: state, histogram: nil, instruction: "test")
+    let request = try await AssistantRequest.make(image: preview, state: state, histogram: nil, instruction: "test",
+                                                      agent: DevelopmentAgent(original: state, limit: 3))
     let source = try #require(CGImageSourceCreateWithData(request.jpeg as CFData, nil))
     let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
     #expect(image.width == 80 && image.height == 110)
@@ -183,7 +184,8 @@ private func verifyCropOutputs(_ url: URL, _ dir: URL) async throws {
         let thumb = try await thumbs.image(photo, edge: 42, edits: state)
         let output = dir.appending(path: "q\(i).jpg")
         try await JPEGExport(photo: photo, state: state, destination: output, quality: 95).write()
-        let request = try await AssistantRequest.make(image: preview, state: state, histogram: nil, instruction: "test")
+        let request = try await AssistantRequest.make(image: preview, state: state, histogram: nil, instruction: "test",
+                                                      agent: DevelopmentAgent(original: state, limit: 3))
         let ai = try #require(CIImage(data: request.jpeg))
         let before = CIImage(cgImage: frame.image).applyingCrop(crop)
         for image in [before, preview, CIImage(cgImage: thumb), CIImage(cgImage: try Imaging.decode(output).image), ai] {

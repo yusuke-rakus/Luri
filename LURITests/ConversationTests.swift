@@ -7,6 +7,10 @@ import Testing
 private actor DeferredReply: AssistantClient {
     private var waiting: CheckedContinuation<AssistantReply, any Error>?
     private(set) var requests: [AssistantRequest] = []
+    func models() -> [AssistantModel] {
+        [AssistantModel(exampleModel("example", efforts: ["low", "high"]))!]
+    }
+
     func send(_ request: AssistantRequest, conversation: UUID,
               progress: @escaping @Sendable () -> Void) async throws -> AssistantReply {
         requests.append(request)
@@ -47,10 +51,13 @@ private actor DeferredReply: AssistantClient {
     let repo = EditRepository(directory: folder.appending(path: "settings"))
     let database = LibraryRepository(file: folder.appending(path: "Library.sqlite"))
     let editor = Editor(repository: repo, assistant: client, libraryRepository: database)
+    await editor.loadModels()
+    editor.showAssistant = true
     editor.add([a, b])
     try await waitUntil { editor.store != nil && editor.histogram != nil }
     let store = try #require(editor.store)
     let chat = try #require(editor.chat)
+    await chat.restore()
     chat.draft = "明るく"
     editor.send()
     try await waitUntil { chat.receiving }
@@ -58,6 +65,8 @@ private actor DeferredReply: AssistantClient {
     editor.edit(.set(store.selected, .exposure, 0.2, .ev))
     editor.history(redo: false)
     await client.finish()
+    try await waitUntil { await client.requests.count == 2 }
+    await client.answer([:])
     try await waitUntil { !chat.busy }
     #expect(store.current.layers.count == 1)
     let proposal = try #require(chat.proposal)
@@ -68,8 +77,10 @@ private actor DeferredReply: AssistantClient {
     editor.send()
     try await waitUntil { chat.receiving }
     let next = await client.requests.last?.text ?? ""
-    #expect(next.contains("0.45") && !next.contains("histogram"))
+    #expect(next.contains("0.45") && next.contains("histogram"))
     await client.finish()
+    try await waitUntil { await client.requests.count == 4 }
+    await client.answer([:])
     try await waitUntil { !chat.busy }
     #expect(store.current.layers.count == 3)
     await editor.saves.flush()
@@ -77,12 +88,16 @@ private actor DeferredReply: AssistantClient {
     chat.draft = "未送信"
     let secondClient = DeferredReply()
     let reopened = Editor(repository: repo, assistant: secondClient, libraryRepository: database)
+    await reopened.loadModels()
+    reopened.showAssistant = true
     await reopened.restoration?.value
     reopened.moveTile(.rightArrow, columns: 1)
     reopened.openTile()
     try await waitUntil { reopened.store != nil }
     #expect(reopened.store?.current.layers == store.current.layers)
     let restored = try #require(reopened.chat)
+    #expect(!restored.ready && restored.messages.isEmpty)
+    await restored.restore()
     #expect(restored.messages == chat.messages)
     #expect(restored.draft.isEmpty && restored.proposal == nil && !restored.busy)
     #expect(await secondClient.requests.isEmpty)
@@ -143,6 +158,7 @@ private actor DeferredReply: AssistantClient {
     try makeFixture(url, type: .jpeg)
     let client = DeferredReply()
     let editor = Editor(repository: EditRepository(directory: folder.appending(path: "settings")), assistant: client)
+    await editor.loadModels()
     editor.add([url])
     try await waitUntil { editor.histogram != nil }
     let store = try #require(editor.store)
@@ -215,7 +231,7 @@ private actor DeferredReply: AssistantClient {
     #expect(try ConversationHistory(repository: database, photo: Photo(file)).load().isEmpty)
 }
 
-@Test @MainActor func failedHistoryDeletionKeepsMessagesAndThread() throws {
+@Test @MainActor func failedHistoryDeletionKeepsMessagesAndThread() async throws {
     let folder = try temporaryFolder()
     defer { try? FileManager.default.removeItem(at: folder) }
     let file = folder.appending(path: "one.jpg")
@@ -227,12 +243,18 @@ private actor DeferredReply: AssistantClient {
     let message = ChatMessage("残す会話", role: .user)
     try history.append(message)
     let chat = Conversation(photo: photo, repository: database)
+    await chat.restore()
     let id = chat.id
     let bytes = try Data(contentsOf: sqlite)
     try Data("broken".utf8).write(to: sqlite)
     chat.clearHistory()
     #expect(chat.storageError != nil && chat.id == id && chat.messages == [message])
-    #expect(Conversation(photo: photo, repository: database).storageError != nil)
+    chat.declineProposal()
+    chat.releaseHistory()
+    #expect(chat.canRetrySave && chat.messages.count == 2 && chat.ready)
+    let broken = Conversation(photo: photo, repository: database)
+    await broken.restore()
+    #expect(broken.storageError != nil)
     try bytes.write(to: sqlite)
     chat.clearHistory()
     #expect(chat.storageError == nil && chat.id != id)
@@ -250,6 +272,7 @@ private actor DeferredReply: AssistantClient {
     let client = DeferredReply()
     let repo = EditRepository(directory: dir.appending(path: "edits"))
     let editor = Editor(defaults: defaults, repository: repo, assistant: client)
+    await editor.loadModels()
     #expect(editor.agentLimit == 3)
     editor.agentLimit = 2
     #expect(Editor(defaults: defaults).agentLimit == 2)
@@ -258,16 +281,23 @@ private actor DeferredReply: AssistantClient {
     let store = try #require(editor.store)
     let chat = try #require(editor.chat)
     let initial = store.current
-    editor.send(automatic: true)
+    editor.send()
+    #expect(!chat.busy && chat.messages.isEmpty)
+    chat.draft = "  空の明るさを抑えて  "
+    editor.send()
     try await waitUntil { await client.requests.count == 1 }
     editor.agentLimit = 5
+    editor.inference = InferenceSettings(model: "example", effort: "high")
+    #expect(Editor(defaults: defaults).inference == editor.inference)
     await client.answer([.exposure: -1])
     try await waitUntil { await client.requests.count == 2 }
     #expect(store.current == initial && !store.canUndo)
     let requests = await client.requests
+    #expect(requests.allSatisfy { $0.inference == InferenceSettings(model: "example", effort: "low") })
     #expect(requests[0].jpeg != requests[1].jpeg)
     let inputs = try requests.map { try #require(JSONSerialization.jsonObject(with: Data($0.text.utf8)) as? [String: Any]) }
-    #expect(inputs[0]["instruction"] as? String == DevelopmentAgent.defaultGoal)
+    #expect(inputs.allSatisfy { $0["instruction"] as? String == "空の明るさを抑えて" })
+    #expect(inputs[0]["autoDevelop"] as? [String: Int] == ["pass": 1, "limit": 2])
     #expect(inputs[1]["autoDevelop"] as? [String: Int] == ["pass": 2, "limit": 2])
     #expect((inputs[1]["layers"] as? [[String: Double]])?.last == ["露出": -1])
     let before = try #require(inputs[0]["histogram"] as? [String: Any])
@@ -293,6 +323,7 @@ private actor DeferredReply: AssistantClient {
     try makeFixture(file, type: .jpeg)
     let client = DeferredReply()
     let editor = Editor(repository: EditRepository(directory: dir.appending(path: "edits")), assistant: client)
+    await editor.loadModels()
     editor.add([file])
     try await waitUntil { editor.store != nil }
     let store = try #require(editor.store)
@@ -300,7 +331,7 @@ private actor DeferredReply: AssistantClient {
     let initial = store.current
     for pass in 0..<3 {
         chat.draft = "落ち着いたトーンで"
-        editor.send(automatic: true)
+        editor.send()
         try await waitUntil { await client.requests.count == pass * 2 + 1 }
         await client.answer([.exposure: -0.2])
         try await waitUntil { await client.requests.count == pass * 2 + 2 }
@@ -312,7 +343,7 @@ private actor DeferredReply: AssistantClient {
         case 1:
             await client.finish(.limit)
             try await waitUntil { !chat.busy }
-            #expect(chat.error != nil && chat.retryAutomatic && store.current == initial)
+            #expect(chat.error != nil && chat.retry == "落ち着いたトーンで" && store.current == initial)
         default:
             editor.edit(.set(store.selected, .exposure, 0.1, .ev))
             await client.answer([:])
@@ -347,32 +378,61 @@ private actor DeferredReply: AssistantClient {
     let database = LibraryRepository(file: dir.appending(path: "Library.sqlite"))
     let repo = EditRepository(directory: dir.appending(path: "settings"))
     let client = DeferredReply()
-    let editor = Editor(repository: repo, assistant: client, libraryRepository: database)
+    let suite = UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let editor = Editor(defaults: defaults, repository: repo, assistant: client, libraryRepository: database)
+    await editor.loadModels()
+    editor.showAssistant = true
     editor.add([photo])
     try await waitUntil { editor.store != nil }
     let chat = try #require(editor.chat)
+    await chat.restore()
     chat.reference = reference
-    editor.send(automatic: true)
+    chat.draft = " \n\t "
+    editor.send()
+    #expect(!chat.busy && chat.messages.isEmpty && chat.reference == reference)
+    #expect(await client.requests.isEmpty)
+    chat.draft = "参考画像の色合いに近づけて"
+    editor.send()
     try await waitUntil { await client.requests.count == 1 }
     #expect(chat.reference == nil)
     await client.finish(.connection)
     try await waitUntil { !chat.busy }
+    editor.inference.effort = "unsupported"
+    editor.send(retry: true)
+    #expect(!chat.busy && chat.retry != nil)
+    editor.inference.effort = "high"
     editor.send(retry: true)
     try await waitUntil { await client.requests.count == 2 }
+    editor.inference = InferenceSettings()
     await client.answer([.exposure: -0.3])
     try await waitUntil { await client.requests.count == 3 }
     await client.answer([:])
     try await waitUntil { !chat.busy }
     let requests = await client.requests
+    #expect(requests.map { $0.inference.effort } == ["low", "high", "high"])
     #expect(requests.allSatisfy { $0.reference == reference && $0.text.contains("referenceImage") && !$0.text.contains(sample.lastPathComponent) })
+    #expect(chat.messages.compactMap(\.reference) == [reference, reference])
+    let thread = chat.id
+    chat.draft = "再開"
+    editor.showAssistant = false
+    #expect(!chat.ready && chat.messages.isEmpty)
+    editor.showAssistant = true
+    await chat.restore()
+    #expect(chat.id == thread && chat.draft == "再開")
     #expect(chat.messages.compactMap(\.reference) == [reference, reference])
     await editor.saves.flush()
     let reopened = Editor(repository: repo, assistant: client, libraryRepository: database)
+    await reopened.loadModels()
+    reopened.showAssistant = true
     await reopened.restoration?.value
     reopened.moveTile(.rightArrow, columns: 1)
     reopened.openTile()
     try await waitUntil { reopened.store != nil }
     let restored = try #require(reopened.chat)
+    #expect(!restored.ready && restored.messages.isEmpty)
+    await restored.restore()
     #expect(restored.messages == chat.messages && restored.reference == nil)
     restored.draft = "別の指示"
     reopened.send()

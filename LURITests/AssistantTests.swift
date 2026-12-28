@@ -55,7 +55,7 @@ private func chart() -> CIImage {
     let state = Development(initialKelvin: nil, layers: [AdjustmentLayer(source: .ai, values: [.exposure: 0.1]),
                                                         AdjustmentLayer(enabled: false, values: [.contrast: 73])])
     let request = try await AssistantRequest.make(image: image, state: state, histogram: Histogram(image, quick: false),
-                                                   instruction: "明るく")
+                                                   instruction: "明るく", agent: DevelopmentAgent(original: state, limit: 3))
     let src = try #require(CGImageSourceCreateWithData(request.jpeg as CFData, nil))
     let props = try #require(CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [String: Any])
     #expect(props[kCGImagePropertyPixelWidth as String] as? Int == 1536)
@@ -63,12 +63,12 @@ private func chart() -> CIImage {
     #expect(props[kCGImagePropertyExifDictionary as String] == nil)
     #expect((props[kCGImagePropertyProfileName as String] as? String)?.contains("sRGB") == true)
     let payload = try #require(try JSONSerialization.jsonObject(with: Data(request.text.utf8)) as? [String: Any])
-    #expect(Set(payload.keys) == ["layers", "parameters", "instruction", "histogram"])
+    #expect(Set(payload.keys) == ["layers", "parameters", "instruction", "histogram", "autoDevelop"])
     #expect(payload["layers"] as? [[String: Double]] == [["露出": 0.1]])
     let stats = try #require(payload["histogram"] as? [String: Any])
     #expect((stats["red"] as? [Int])?.last == 2048 * 512)
     let quick = try await AssistantRequest.make(image: image, state: state, histogram: Histogram(image, quick: true),
-                                                instruction: "明るく")
+                                                instruction: "明るく", agent: DevelopmentAgent(original: state, limit: 3))
     #expect(!quick.text.contains("histogram"))
 }
 
@@ -103,12 +103,14 @@ func assistantLive() async throws {
     let conversation = UUID()
     let state = Development(initialKelvin: nil, layers: [AdjustmentLayer()])
     let request = try await AssistantRequest.make(image: chart(), state: state, histogram: nil,
-        instruction: "写真の主な色を理由に含め、露出だけ+0.35 EVに調整して")
+        instruction: "写真の主な色を理由に含め、露出だけ+0.35 EVに調整して",
+        agent: DevelopmentAgent(original: state, limit: 3))
     let reply = try await client.send(request, conversation: conversation) {}
     #expect(reply.changes == [.exposure: 0.35])
     #expect(reply.message.contains("赤"))
     let next = try await AssistantRequest.make(image: chart(), state: state, histogram: nil,
-        instruction: "さきほど提案した露出の値を0.10 EV下げた値だけを新規レイヤーに設定して")
+        instruction: "さきほど提案した露出の値を0.10 EV下げた値だけを新規レイヤーに設定して",
+        agent: DevelopmentAgent(original: state, limit: 3))
     let again = try await client.send(next, conversation: conversation) {}
     #expect(again.changes == [.exposure: 0.25])
     await client.shutdown()
@@ -139,7 +141,9 @@ private final class Peer: CodexTransport {
         let result: [String: Any]
         switch obj["method"] as? String {
         case "account/read": result = ["account": ["type": "chatgpt"]]
-        case "model/list": result = ["data": [["model": "example", "inputModalities": ["image"]] as [String: Any]]]
+        case "model/list":
+            result = ["data": [exampleModel("other", efforts: ["high"]),
+                               exampleModel("example", efforts: ["low", "high"], preferred: true)]]
         case "thread/start":
             result = ["isolatedDynamicTools": isolated, "approvalPolicy": "never", "modelProvider": "openai",
                       "instructionSources": [], "thread": ["ephemeral": true, "cliVersion": CodexProcess.version,
@@ -156,11 +160,13 @@ private final class Peer: CodexTransport {
 }
 
 @Test func assistantIsolationGate() async throws {
-    let source = try await AssistantRequest.make(image: chart(), state: Development(initialKelvin: nil, layers: []),
-                                                 histogram: nil, instruction: "source")
+    let state = Development(initialKelvin: nil, layers: [])
+    let agent = DevelopmentAgent(original: state, limit: 3)
+    let source = try await AssistantRequest.make(image: chart(), state: state, histogram: nil,
+                                                 instruction: "source", agent: agent)
     let reference = try ReferenceImage(data: source.jpeg)
-    let request = try await AssistantRequest.make(image: chart(), state: Development(initialKelvin: nil, layers: []),
-                                                  histogram: nil, instruction: "probe-secret", reference: reference)
+    let request = try await AssistantRequest.make(image: chart(), state: state, histogram: nil,
+                                                  instruction: "probe-secret", agent: agent, reference: reference)
     for (isolated, hooked) in [(false, false), (true, true), (true, false)] {
         let peer = Peer(isolated: isolated, hooked: hooked)
         let client = CodexClient { peer }
@@ -179,7 +185,9 @@ private final class Peer: CodexTransport {
             let last = try #require(packets.last)
             let turn = try #require(try JSONSerialization.jsonObject(with: last) as? [String: Any])
             let params = try #require(turn["params"] as? [String: Any])
-            #expect(Set(params.keys) == ["input", "outputSchema", "threadId", "environments"])
+            #expect(Set(params.keys) == ["input", "outputSchema", "threadId", "environments", "model", "effort"])
+            #expect(params["model"] as? String == "example")
+            #expect(params["effort"] as? String == "low")
             let input = try #require(params["input"] as? [[String: String]])
             #expect(input == [["type": "text", "text": request.text],
                               ["type": "image", "url": "data:image/jpeg;base64," + request.jpeg.base64EncodedString()],
@@ -202,8 +210,10 @@ private final class Peer: CodexTransport {
             }.count
         }
     }
-    for index in 1...2 {
-        let task = Task { try await client.send(request, conversation: id) {} }
+    for index in 1...3 {
+        var input = request
+        if index == 2 { input.inference = InferenceSettings(model: "other", effort: "high") }
+        let task = Task { [input] in try await client.send(input, conversation: id) {} }
         let deadline = ContinuousClock.now + .seconds(4)
         while count("turn/start") < index {
             try #require(ContinuousClock.now < deadline)
@@ -220,11 +230,29 @@ private final class Peer: CodexTransport {
         let packet = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         guard packet?["method"] as? String == "turn/start",
               let params = packet?["params"] as? [String: Any],
-              let input = params["input"] as? [[String: Any]] else { return nil }
-        return input.first?["text"] as? String
+              params["input"] is [[String: Any]] else { return nil }
+        let repeated = (params["model"] as? String == "other")
+        #expect(params["effort"] as? String == (repeated ? "high" : "low"))
+        return params["model"] as? String
     }
-    #expect(turns.count == 2)
-    #expect(turns.first?.contains("prior-input") == true)
-    #expect(turns.last == "{}")
+    #expect(turns == ["example", "other", "example"])
+    #expect(packets.filter { String(decoding: $0, as: UTF8.self).contains("prior-input") }.count == 1)
     await client.shutdown()
+}
+
+func exampleModel(_ id: String, efforts: [String], preferred: Bool = false) -> [String: Any] {
+    ["model": id, "inputModalities": ["image"], "isDefault": preferred,
+     "defaultReasoningEffort": efforts[0], "supportedReasoningEfforts": efforts.map { ["reasoningEffort": $0] }]
+}
+
+@Test func unavailableSelectionStopsBeforeSending() async throws {
+    for selection in [InferenceSettings(model: "gone"), InferenceSettings(model: "other", effort: "low")] {
+        let peer = Peer(isolated: true, hooked: false)
+        let client = CodexClient { peer }
+        let request = AssistantRequest(jpeg: Data(), text: "{}", raw: false, inference: selection)
+        await #expect(throws: AssistantFailure.selection) {
+            _ = try await client.send(request, conversation: UUID()) {}
+        }
+        #expect(!peer.sent.withLock { $0 }.contains { String(decoding: $0, as: UTF8.self).contains("base64") })
+    }
 }
