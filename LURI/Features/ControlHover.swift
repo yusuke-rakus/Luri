@@ -63,7 +63,9 @@ struct InspectorToggleButton: View {
 
     var body: some View {
         let title = isVisible ? "調整パネルを隠す" : "調整パネルを表示"
-        PanelToggleButton(symbol: "sidebar.right", title: title, help: title, action: action)
+        Button(title, systemImage: "sidebar.right", action: action)
+            .labelStyle(.iconOnly)
+            .help(title)
     }
 }
 
