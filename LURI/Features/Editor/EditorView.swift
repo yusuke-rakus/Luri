@@ -119,8 +119,12 @@ struct EditorView: View {
                 } else {
                     if editor.store != nil {
                         ToolbarItemGroup(placement: .primaryAction) {
-                            Button("書き出し", action: editor.exportJPEG).disabled(!editor.canExport)
-                                .help("JPEG に書き出し（⇧⌘E）")
+                            Button(action: editor.exportJPEG) {
+                                Label("書き出し", systemImage: "square.and.arrow.up")
+                                    .labelStyle(.iconOnly)
+                            }
+                            .disabled(!editor.canExport)
+                            .help("JPEG に書き出し（⇧⌘E）")
                         }
                     }
                     if editor.library.selected != nil {
@@ -130,7 +134,6 @@ struct EditorView: View {
                             }
                             .disabled(editor.crop != nil)
                         }
-                        .sharedBackgroundVisibility(.hidden)
                     }
                 }
             }
