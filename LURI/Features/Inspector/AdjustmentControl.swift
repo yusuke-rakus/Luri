@@ -62,18 +62,85 @@ struct AdjustmentControl: View {
                         editing = true
                     }
                     .buttonStyle(.plain)
-                    .foregroundStyle(changed ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                    .foregroundStyle(changed ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
                     .accessibilityLabel("\(key.rawValue) \(formatted) を入力")
                     .help("数値を入力")
                 }
             }.frame(height: 20).monospacedDigit()
-            Slider(value: Binding(get: { value }, set: set), in: limits,
-                   onEditingChanged: editor.adjusting)
-                .controlSize(.small)
+            AdjustmentSlider(value: value, origin: store.current.inheritedValue(key, at: store.index),
+                             limits: limits, step: key == .exposure ? 0.01 : 1,
+                             set: set, adjusting: editor.adjusting)
                 .accessibilityLabel(key.rawValue).accessibilityValue(formatted)
                 .simultaneousGesture(TapGesture(count: 2).onEnded { reset() })
         }
         .contextMenu { Button("\(key.rawValue)をリセット", action: reset) }
         .onDisappear { if editing { cancel() } }
+    }
+}
+
+private struct AdjustmentSlider: View {
+    let value: Double
+    let origin: Double
+    let limits: ClosedRange<Double>
+    let step: Double
+    let set: (Double) -> Void
+    let adjusting: (Bool) -> Void
+    @ViewState private var dragOffset: CGFloat?
+    @Environment(\.colorScheme) private var colorScheme
+    @ViewState private var hovering = false
+
+    private var thumbColor: Color {
+        let active = hovering || dragOffset != nil
+        return Color(white: colorScheme == .dark ? (active ? 1 : 0.84) : (active ? 0 : 0.22))
+    }
+
+    private func move(_ delta: Double) {
+        set(min(limits.upperBound, max(limits.lowerBound, value + delta)))
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let width = max(1, proxy.size.width - 13)
+            let span = limits.upperBound - limits.lowerBound
+            let x = 6.5 + width * (value - limits.lowerBound) / span
+            let start = 6.5 + width * (origin - limits.lowerBound) / span
+            ZStack(alignment: .leading) {
+                Canvas { context, size in
+                    let track = CGRect(x: 0, y: size.height / 2 - 1.5, width: size.width, height: 3)
+                    var mask = Path(track)
+                    mask.addRect(CGRect(x: x - 12, y: 0, width: 24, height: size.height))
+                    context.clip(to: mask, style: FillStyle(eoFill: true))
+                    context.fill(Path(roundedRect: track, cornerRadius: 1.5), with: .color(Color.primary.opacity(0.23)))
+                    let segment = CGRect(x: min(start, x), y: track.minY, width: abs(start - x), height: 3)
+                    context.fill(Path(segment), with: .color(Color.primary.opacity(0.82)))
+                }
+                Circle().fill(thumbColor)
+                    .frame(width: 13, height: 13)
+                    .offset(x: x - 6.5)
+            }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged { event in
+                if dragOffset == nil {
+                    let offset = event.startLocation.x - x
+                    dragOffset = abs(offset) <= 6.5 ? offset : 0
+                    adjusting(true)
+                }
+                let fraction = (event.location.x - (dragOffset ?? 0) - 6.5) / width
+                let next = limits.lowerBound + min(1, max(0, fraction)) * span
+                if abs(next - value) >= step / 2 { set(next) }
+            }.onEnded { _ in
+                dragOffset = nil
+                adjusting(false)
+            })
+        }
+        .frame(height: 20)
+        .onHover { hovering = $0 }
+        .focusable()
+        .focusEffectDisabled()
+        .onKeyPress(.leftArrow) { move(-step); return .handled }
+        .onKeyPress(.rightArrow) { move(step); return .handled }
+        .accessibilityRepresentation {
+            Slider(value: Binding(get: { value }, set: { set($0) }), in: limits, step: step)
+        }
     }
 }
