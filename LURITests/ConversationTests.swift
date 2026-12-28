@@ -77,6 +77,8 @@ private actor DeferredReply: AssistantClient {
     chat.draft = "未送信"
     let secondClient = DeferredReply()
     let reopened = Editor(repository: repo, assistant: secondClient, libraryRepository: database)
+    await reopened.restoration?.value
+    reopened.moveTile(.rightArrow, columns: 1)
     reopened.openTile()
     try await waitUntil { reopened.store != nil }
     #expect(reopened.store?.current.layers == store.current.layers)
@@ -366,6 +368,8 @@ private actor DeferredReply: AssistantClient {
     #expect(chat.messages.compactMap(\.reference) == [reference, reference])
     await editor.saves.flush()
     let reopened = Editor(repository: repo, assistant: client, libraryRepository: database)
+    await reopened.restoration?.value
+    reopened.moveTile(.rightArrow, columns: 1)
     reopened.openTile()
     try await waitUntil { reopened.store != nil }
     let restored = try #require(reopened.chat)

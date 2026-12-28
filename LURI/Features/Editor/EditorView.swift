@@ -80,6 +80,18 @@ struct EditorView: View {
             }
             .toolbarBackgroundVisibility(editor.gridGroup == nil ? .automatic : .hidden, for: .windowToolbar)
             .toolbar {
+                ToolbarItem(placement: .navigation) {
+                    HStack(spacing: 2) {
+                        Button("戻る", systemImage: "chevron.left", action: editor.goBack)
+                            .disabled(!editor.canGoBack)
+                            .help("戻る（⌘[）")
+                        Button("進む", systemImage: "chevron.right", action: editor.goForward)
+                            .disabled(!editor.canGoForward)
+                            .help("進む（⌘]）")
+                    }
+                    .buttonStyle(HistoryButtonStyle())
+                }
+                .sharedBackgroundVisibility(.hidden)
                 if editor.gridID != nil || editor.library.selected != nil {
                     ToolbarItem(placement: .primaryAction) {
                         Picker("表示モード", selection: Binding(
@@ -273,7 +285,7 @@ struct EditorView: View {
                         if let selected = editor.library.selected { Button("再試行") { editor.select(selected) } }
                         Button("開く…", action: editor.open)
                     }.padding()
-                } else if editor.loading || editor.library.groups.contains(where: \.scanning) {
+                } else if editor.restoration != nil || editor.loading || editor.library.groups.contains(where: \.scanning) {
                     ProgressView().colorScheme(.dark)
                 } else {
                     emptyState

@@ -1,6 +1,7 @@
 import SwiftUI
 
-private struct ControlHover: ViewModifier {
+private struct ControlHover<Background: Shape>: ViewModifier {
+    let shape: Background
     @Environment(\.isEnabled) private var enabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var hovered = false
@@ -8,7 +9,7 @@ private struct ControlHover: ViewModifier {
     func body(content: Content) -> some View {
         content
             .background {
-                RoundedRectangle(cornerRadius: 6)
+                shape
                     .fill(.secondary)
                     .opacity(enabled && hovered ? 0.24 : 0)
                     .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: hovered)
@@ -19,7 +20,7 @@ private struct ControlHover: ViewModifier {
 
 extension View {
     func controlHover() -> some View {
-        modifier(ControlHover())
+        modifier(ControlHover(shape: RoundedRectangle(cornerRadius: 6)))
     }
 
     func sidebarToggleStyle() -> some View {
@@ -28,6 +29,20 @@ extension View {
                 .sharedBackgroundVisibility(.hidden)
         }
         .background(SidebarToggleAppearance())
+    }
+}
+
+struct HistoryButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .labelStyle(.iconOnly)
+            .font(.system(size: 12, weight: .semibold))
+            .frame(width: 28, height: 28)
+            .contentShape(Rectangle())
+            .opacity(enabled ? (configuration.isPressed ? 0.6 : 1) : 0.3)
+            .modifier(ControlHover(shape: Circle()))
     }
 }
 

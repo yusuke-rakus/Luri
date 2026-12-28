@@ -6,6 +6,7 @@ import LURICore
 
 @MainActor
 private func settle(_ editor: Editor) async throws {
+    await editor.restoration?.value
     let end = ContinuousClock.now + .seconds(8)
     while editor.library.groups.contains(where: { $0.scanning }) || editor.loading {
         try #require(ContinuousClock.now < end)
@@ -28,7 +29,10 @@ private func settle(_ editor: Editor) async throws {
     let photos = try #require(editor.library.groups.first?.photos)
     try #require(photos.count == 3)
     #expect(editor.gridID == .folder(FileID(dir)))
+    #expect(editor.library.selected == nil)
     #expect(editor.frame == nil && editor.library.request == nil)
+    editor.moveTile(.rightArrow, columns: 2)
+    #expect(editor.library.selected?.name == "0.ARW")
     editor.moveTile(.rightArrow, columns: 2)
     #expect(editor.library.selected?.name == "1.jpg")
     editor.openTile()
@@ -73,6 +77,8 @@ private func settle(_ editor: Editor) async throws {
     let secondID = GroupID.folder(FileID(second))
     #expect(editor.gridID == firstID)
     #expect(editor.gridGroup?.photos.count == 5)
+    #expect(editor.library.selected == nil)
+    editor.moveTile(.rightArrow, columns: 3)
     editor.moveTile(.rightArrow, columns: 3)
     editor.moveTile(.rightArrow, columns: 3)
     editor.moveTile(.downArrow, columns: 3)
@@ -89,11 +95,81 @@ private func settle(_ editor: Editor) async throws {
     #expect(editor.frame == nil && !editor.loading && editor.library.request == nil)
     editor.showGrid(secondID)
     #expect(editor.gridGroup?.photos.count == 1)
-    #expect(editor.library.selected?.url.lastPathComponent == "1.jpg")
+    #expect(editor.library.selected == nil)
+    editor.openTile()
+    #expect(editor.gridID == secondID && editor.library.selected == nil)
     editor.remove(secondID)
-    #expect(editor.gridID == firstID)
+    #expect(editor.gridID == firstID && editor.library.selected == nil)
     editor.remove(firstID)
     #expect(editor.gridID == nil && editor.library.selected == nil)
+}
+
+@Test @MainActor func browsingHistory() async throws {
+    let dir = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let other = dir.appendingPathComponent("other", isDirectory: true)
+    try FileManager.default.createDirectory(at: other, withIntermediateDirectories: false)
+    for i in 1...3 { try makeFixture(dir.appending(path: "\(i).jpg"), type: .jpeg) }
+    try makeFixture(other.appending(path: "4.jpg"), type: .jpeg)
+    let editor = Editor(repository: EditRepository(directory: dir.appending(path: "settings")))
+    editor.add([dir, other])
+    try await settle(editor)
+    let first = try #require(editor.gridGroup)
+    let second = GroupID.folder(FileID(other))
+    editor.moveTile(.rightArrow, columns: 3)
+    editor.moveTile(.rightArrow, columns: 3)
+    #expect(!editor.canGoBack && !editor.canGoForward)
+    editor.openTile()
+    editor.navigate(.downArrow)
+    #expect(editor.library.selected?.name == "3.jpg")
+    editor.showGrid(second)
+    editor.showGrid(second)
+    #expect(editor.library.selected == nil)
+    editor.goBack()
+    #expect(editor.gridID == nil && editor.library.selected?.name == "3.jpg")
+    editor.goBack()
+    #expect(editor.gridID == nil && editor.library.selected?.name == "2.jpg")
+    editor.goBack()
+    #expect(editor.gridID == first.id && editor.library.selected?.name == "2.jpg")
+    #expect(!editor.canGoBack)
+    editor.goForward()
+    editor.goForward()
+    editor.goForward()
+    #expect(editor.gridID == second && editor.library.selected == nil)
+    #expect(!editor.canGoForward)
+    editor.goBack()
+    editor.goBack()
+    try await settle(editor)
+    #expect(editor.store?.photo.name == "2.jpg")
+    editor.edit(.add)
+    editor.history(redo: false)
+    #expect(editor.store?.canRedo == true && editor.canGoForward)
+    editor.returnToGrid()
+    #expect(!editor.canGoForward)
+    editor.goBack()
+    try await settle(editor)
+    #expect(editor.store?.canRedo == true)
+    editor.showGrid(second)
+    editor.moveTile(.rightArrow, columns: 3)
+    editor.openTile()
+    editor.showGrid(first.id)
+    editor.remove(second)
+    editor.goBack()
+    try await settle(editor)
+    #expect(editor.store?.photo.name == "2.jpg")
+}
+
+@Test @MainActor func browsingHistoryLimit() {
+    let editor = Editor()
+    for i in 0...100 {
+        let group = PhotoGroup(folder: URL(filePath: "/tmp/\(UUID())-\(i)"))
+        _ = editor.library.prepare(group)
+        editor.showGrid(group.id)
+    }
+    editor.showGrid(.loose) // Unregistered groups cannot become destinations.
+    editor.showGrid(editor.library.groups[0].id)
+    for _ in 0..<100 { editor.goBack() }
+    #expect(!editor.canGoBack && editor.gridID == editor.library.groups[1].id)
 }
 
 @Test @MainActor func tileSizePreference() throws {
@@ -239,8 +315,8 @@ private func settle(_ editor: Editor) async throws {
     editor.select(Photo(a))
     try await settle(editor)
     editor.history(redo: false)
-    editor.history(redo: false)
     #expect(store.current.layers == saved)
+    editor.history(redo: false)
     #expect(store.current.layers == Array(saved.reversed()))
     editor.history(redo: true)
     await editor.saves.flush()
@@ -367,7 +443,10 @@ private func settle(_ editor: Editor) async throws {
     try makeFixture(single, type: .jpeg)
     try makeFixture(album.appending(path: "1.jpg"), type: .jpeg)
     let db = LibraryRepository(file: dir.appending(path: "Library.sqlite"))
-    let editor = Editor(libraryRepository: db)
+    let suite = "library-restoration-\(UUID())"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let editor = Editor(defaults: defaults, libraryRepository: db)
     editor.add([album, single, single])
     try await settle(editor)
     let id = GroupID.folder(FileID(album))
@@ -376,16 +455,24 @@ private func settle(_ editor: Editor) async throws {
     #expect(try db.load().map { $0.url.lastPathComponent } == ["1.jpg", "写真's"])
 
     try makeFixture(album.appending(path: "2.jpg"), type: .jpeg)
-    let restored = Editor(libraryRepository: db)
+    let restored = Editor(defaults: defaults, libraryRepository: db)
     try await settle(restored)
     try #require(restored.library.groups.map(\.id) == [.loose, id])
     #expect(restored.gridID == .loose)
     #expect(restored.library.groups[0].photos.map(\.name) == ["1.jpg"])
     #expect(restored.library.groups[1].photos.map(\.name) == ["1.jpg", "2.jpg"])
     #expect(!restored.library.groups[1].expanded)
+    restored.scan(album)
+    try await settle(restored)
+    #expect(!restored.library.groups[1].expanded)
     restored.remove(id)
     restored.remove(.loose)
-    #expect(Editor(libraryRepository: db).library.groups.isEmpty)
+    let empty = Editor(defaults: defaults, libraryRepository: db)
+    try await settle(empty)
+    #expect(empty.library.groups.isEmpty)
+    empty.add([album])
+    try await settle(empty)
+    #expect(empty.library.groups.first?.expanded == true)
     #expect(FileManager.default.fileExists(atPath: single.path))
     #expect(FileManager.default.fileExists(atPath: album.appending(path: "1.jpg").path))
 }
@@ -398,38 +485,105 @@ private func settle(_ editor: Editor) async throws {
     let photo = dir.appending(path: "old.jpg")
     try FileManager.default.createDirectory(at: album, withIntermediateDirectories: false)
     try makeFixture(photo, type: .jpeg)
-    let first = Editor(libraryRepository: db)
+    let suite = "library-replacement-\(UUID())"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let first = Editor(defaults: defaults, libraryRepository: db)
     first.add([album, photo])
     try await settle(first)
     let moved = dir.appending(path: "new", directoryHint: .isDirectory)
     let newPhoto = dir.appending(path: "new.jpg")
     try FileManager.default.moveItem(at: album, to: moved)
     try FileManager.default.moveItem(at: photo, to: newPhoto)
-    let editor = Editor(libraryRepository: db)
+    let editor = Editor(defaults: defaults, libraryRepository: db)
     try await settle(editor)
     try #require(editor.library.groups.count == 2)
     #expect(editor.library.groups[0].message != nil)
     let missing = try #require(editor.library.groups[1].missing.first)
     editor.setExpanded(.loose, false)
+    editor.setExpanded(editor.library.groups[0].id, false)
     #expect(try db.load().count == 2)
     editor.scan(moved, replacing: editor.library.groups[0].id)
     editor.replaceMissing(missing, with: newPhoto)
     try await settle(editor)
-    let restored = Editor(libraryRepository: db)
+    let restored = Editor(defaults: defaults, libraryRepository: db)
     try await settle(restored)
     try #require(restored.library.groups.map(\.id) == [.folder(FileID(moved)), .loose])
     #expect(restored.library.groups[1].photos.map(\.name) == ["new.jpg"])
     #expect(restored.library.groups[1].missing.isEmpty)
+    #expect(restored.library.groups.map(\.expanded) == [false, false])
 }
 
-@Test @MainActor func unreadableLibraryIsNotOverwritten() throws {
+@Test @MainActor func unreadableLibraryIsNotOverwritten() async throws {
     let dir = try temporaryFolder()
     defer { try? FileManager.default.removeItem(at: dir) }
     let file = dir.appending(path: "Library.sqlite")
     let data = Data("invalid database".utf8)
     try data.write(to: file)
     let editor = Editor(libraryRepository: LibraryRepository(file: file))
+    await editor.restoration?.value
     #expect(editor.notice != nil)
     editor.add([dir])
     #expect(try Data(contentsOf: file) == data)
+}
+
+@Test @MainActor func openingDuringRestoreKeepsRegistrationsAndNavigation() async throws {
+    let folder = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let album = folder.appending(path: "album", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: album, withIntermediateDirectories: false)
+    let first = folder.appending(path: "2.jpg")
+    let second = folder.appending(path: "10.jpg")
+    for url in [first, second, album.appending(path: "3.jpg")] { try makeFixture(url, type: .jpeg) }
+    let db = LibraryRepository(file: folder.appending(path: "Library.sqlite"))
+    try db.save([.init(url: first, folder: false, expanded: true),
+                 .init(url: album, folder: true, expanded: false)])
+    let suite = "library-expansion-migration-\(UUID())"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let editor = Editor(defaults: defaults, libraryRepository: db)
+    editor.add([second, first])
+    try await settle(editor)
+    #expect(editor.library.groups.map(\.expanded) == [true, false])
+    #expect(editor.gridGroup?.photos.map(\.name) == ["2.jpg", "10.jpg"])
+    #expect(editor.library.selected == nil)
+    let group = GroupID.folder(FileID(album))
+    #expect(try db.load().allSatisfy(\.expanded))
+    editor.navigate(.downArrow)
+    #expect(editor.library.selected?.id == FileID(first))
+    editor.navigate(.downArrow)
+    #expect(editor.library.selected?.id == FileID(second))
+    editor.navigate(.downArrow)
+    #expect(editor.cursor == .group(group))
+    editor.navigate(.rightArrow)
+    editor.navigate(.downArrow)
+    #expect(editor.library.selected?.name == "3.jpg")
+    editor.navigate(.leftArrow)
+    editor.navigate(.upArrow)
+    #expect(editor.library.selected?.id == FileID(second))
+    editor.setExpanded(.loose, false)
+    try await settle(editor)
+    let saved = try db.load()
+    #expect(saved.map(\.url) == [first, second, album])
+    #expect(saved.allSatisfy { $0.expanded })
+    let restored = Editor(defaults: defaults, libraryRepository: db)
+    try await settle(restored)
+    #expect(restored.library.groups.map(\.expanded) == [false, false])
+}
+
+@Test @MainActor func stoppedScanDoesNotReplaceNewResults() async throws {
+    let folder = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let editor = Editor()
+    for i in 0..<100 { try Data().write(to: folder.appending(path: "\(i).jpg")) }
+    let id = GroupID.folder(FileID(folder))
+    editor.scan(folder)
+    editor.stop(id)
+    editor.scan(folder)
+    editor.setExpanded(id, false)
+    try await settle(editor)
+    let group = try #require(editor.gridGroup)
+    #expect(group.photos.count == 100 && group.photos[10].name == "10.jpg")
+    #expect(group.position(of: group.photos[10].id) == 10)
+    #expect(!group.expanded && group.message == nil)
 }

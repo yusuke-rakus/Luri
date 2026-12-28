@@ -2,13 +2,14 @@ import Foundation
 import SQLite3
 
 /// The local SQLite library contains explicit registrations and per-original chat history.
-package struct LibraryRepository {
+package struct LibraryRepository: Sendable {
     package struct Entry: Equatable {
         package let url: URL
         package let folder: Bool
+        // Kept for importing expansion state from older libraries.
         package let expanded: Bool
 
-        package init(url: URL, folder: Bool, expanded: Bool) {
+        package init(url: URL, folder: Bool, expanded: Bool = true) {
             self.url = url
             self.folder = folder
             self.expanded = expanded
@@ -64,6 +65,63 @@ package struct LibraryRepository {
                 entries.append(Entry(url: URL(fileURLWithPath: path, isDirectory: folder),
                                      folder: folder, expanded: sqlite3_column_int(statement, 2) != 0))
             }
+        }
+    }
+
+    @concurrent
+    package func restore() async throws -> Library {
+        var library = Library()
+        var loose: Int?
+        var urls: [URL] = []
+        for entry in try load() {
+            try Task.checkCancellation()
+            if entry.folder {
+                let folder = entry.url.standardizedFileURL.resolvingSymlinksInPath()
+                let index = library.prepare(PhotoGroup(folder: folder))
+                library.groups[index].expanded = entry.expanded
+            } else {
+                if loose == nil {
+                    let index = library.prepare(PhotoGroup(folder: nil))
+                    library.groups[index].expanded = entry.expanded
+                    loose = index
+                }
+                urls.append(entry.url)
+            }
+        }
+        if let loose {
+            let photos = try await Self.resolve(urls)
+            for (url, photo) in zip(urls, photos) where photo == nil {
+                library.groups[loose].missing.append(url)
+            }
+            library.append(photos.compactMap { $0 }, to: loose)
+            library.sortLoosePhotos(loose)
+        }
+        try Task.checkCancellation()
+        return library
+    }
+
+    // At most four reads in flight. Restore registration order before deduplicating links.
+    private static func resolve(_ urls: [URL]) async throws -> [Photo?] {
+        try await withThrowingTaskGroup(of: (Int, [Photo?]).self) { group in
+            let size = max(64, (urls.count + 3) / 4)
+            for start in stride(from: 0, to: urls.count, by: size) {
+                let batch = urls[start...].prefix(size)
+                group.addTask {
+                    let photos: [Photo?] = try batch.map { url in
+                        try Task.checkCancellation()
+                        guard FileManager.default.isReadableFile(atPath: url.path),
+                              (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+                        else { return nil }
+                        return Photo(url)
+                    }
+                    return (start, photos)
+                }
+            }
+            var result = [Photo?](repeating: nil, count: urls.count)
+            for try await (start, photos) in group {
+                result.replaceSubrange(start..<(start + photos.count), with: photos)
+            }
+            return result
         }
     }
 

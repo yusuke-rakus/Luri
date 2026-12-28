@@ -15,7 +15,8 @@ import Testing
     var library = Library()
     let i = library.prepare(PhotoGroup(folder: folder))
     library.append([photos[0], photos[1], Photo(alias)], to: i)
-    library.finish(i, contents: Dictionary(uniqueKeysWithValues: photos.map { ($0.id, $0) }))
+    let listing = library.groups[i].listing(contents: Dictionary(uniqueKeysWithValues: photos.map { ($0.id, $0) }))
+    library.finish(i, listing: listing)
     #expect(library.groups[i].photos.map(\.name) == ["2.jpg", "10.jpg"])
     let first = library.select(photos[0])
     let j = library.prepare(PhotoGroup(folder: nested))
@@ -26,7 +27,8 @@ import Testing
     library.select(photos[0])
     #expect(library.request != first)
     #expect(library.prepare(PhotoGroup(folder: folder)) == i)
-    library.finish(i, contents: [photos[1].id: photos[1]])
+    let refreshed = library.groups[i].listing(contents: [photos[1].id: photos[1]])
+    library.finish(i, listing: refreshed)
     #expect(library.selected == nil)
     library.remove(j)
     #expect(FileManager.default.fileExists(atPath: urls[2].path))
@@ -138,4 +140,23 @@ import Testing
     for (match, running, current) in [(true, true, "old"), (false, false, "old"), (true, false, "other")] {
         #expect(UpdatePolicy.action(exists: true, isMatchingBundle: match, running: running, expected: "old", current: current) == .refuse)
     }
+}
+
+@Test func parallelRestorePreservesRegistrationPriorityAndMissingPaths() async throws {
+    let dir = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let repo = LibraryRepository(file: dir.appending(path: "Library.sqlite"))
+    let urls = (0..<132).map { dir.appending(path: "\($0).jpg") }
+    for i in [0, 2, 10, 65] { try Data().write(to: urls[i]) }
+    try FileManager.default.linkItem(at: urls[0], to: urls[131])
+    let album = dir.appending(path: "album", directoryHint: .isDirectory)
+    var rows = urls.map { LibraryRepository.Entry(url: $0, folder: false, expanded: false) }
+    rows.insert(.init(url: album, folder: true, expanded: true), at: 0)
+    try repo.save(rows)
+    let library = try await repo.restore()
+    try #require(library.groups.map(\.id) == [.folder(FileID(album)), .loose])
+    let group = library.groups[1]
+    #expect(group.photos.map(\.name) == ["0.jpg", "2.jpg", "10.jpg", "65.jpg"])
+    #expect(group.missing.count == 127 && group.missing.first == urls[1] && group.missing.last == urls[130])
+    #expect(library.groups.map(\.expanded) == [true, false])
 }

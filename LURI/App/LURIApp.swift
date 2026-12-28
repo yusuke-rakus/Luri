@@ -52,6 +52,12 @@ struct LURIApp: App {
                             && (editor.store?.canRedo != true || editor.store?.dragging == true)
                 )
             }
+            CommandMenu("移動") {
+                Button("戻る", action: editor.goBack).keyboardShortcut("[")
+                    .disabled(!editor.canGoBack)
+                Button("進む", action: editor.goForward).keyboardShortcut("]")
+                    .disabled(!editor.canGoForward)
+            }
             CommandGroup(after: .toolbar) {
                 if editor.crop != nil {
                     Button("トリミングを適用", action: editor.applyCrop).keyboardShortcut(
