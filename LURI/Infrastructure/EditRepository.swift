@@ -103,6 +103,12 @@ package actor EditRepository {
         URL.applicationSupportDirectory.appending(path: Bundle.main.bundleIdentifier ?? "LURI")
             .appending(path: "Edits")
     }
+    // Serial actor access coalesces tile, sidebar and quick-preview reads, including misses.
+    private struct ThumbnailState {
+        let photo: Photo
+        let edits: Development?
+    }
+    private var thumbnails: [FileID: ThumbnailState] = [:]
     private let directory: URL
     package init(directory: URL = EditRepository.defaultDirectory) { self.directory = directory }
 
@@ -132,6 +138,21 @@ package actor EditRepository {
     }
 
     package func load(_ photo: Photo, baseline: RawBaseline? = nil, thumbnail: Bool = false) throws -> Development? {
+        try Task.checkCancellation()
+        if thumbnail, photo.modified != nil, let entry = thumbnails[photo.id], entry.photo == photo {
+            return entry.edits
+        }
+        let state = try readState(photo, baseline: baseline, thumbnail: thumbnail)
+        if thumbnail, photo.modified != nil {
+            if thumbnails.count >= 512, thumbnails[photo.id] == nil, let key = thumbnails.keys.first {
+                thumbnails.removeValue(forKey: key)
+            }
+            thumbnails[photo.id] = ThumbnailState(photo: photo, edits: state)
+        }
+        return state
+    }
+
+    private func readState(_ photo: Photo, baseline: RawBaseline?, thumbnail: Bool) throws -> Development? {
         let original = try Original(photo)
         guard let document = try read(file(original)) else { return nil }
         guard document.original == original else { throw EditFileError.changed }
@@ -143,36 +164,46 @@ package actor EditRepository {
     }
 
     package func save(_ photo: Photo, state: Development, baseline: RawBaseline?) throws {
+        try persist(photo, state: state, baseline: baseline, fingerprint: nil)
+    }
+
+    private func persist(_ photo: Photo, state: Development, baseline: RawBaseline?, fingerprint: Data?) throws {
         let original = try Original(photo)
         let destination = file(original)
         let existing = try read(destination)
         if let existing {
-            guard existing.original == original else { throw EditFileError.changed }
+            guard fingerprint == nil, existing.original == original else { throw EditFileError.changed }
             _ = try existing.restore(baseline, url: photo.url)
         }
         let document = EditDocument(formatVersion: state.crop == nil ? 1 : 2, pipelineVersion: 1, decoderVersion: baseline?.version,
                                     original: original, path: photo.url.path,
-                                    digest: try existing?.digest ?? digest(photo.url), updated: Date(),
+                                    digest: try existing?.digest ?? fingerprint ?? digest(photo.url), updated: Date(),
                                     layers: state.layers.map(StoredLayer.init), crop: state.crop)
         _ = try document.restore(baseline, url: photo.url)
         guard try Original(photo) == original else { throw EditFileError.changed }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try JSONEncoder().encode(document).write(to: destination, options: .atomic)
+        thumbnails[photo.id] = nil
     }
 
     /// Cross-volume moves get a new file ID. Only reattach a unique, byte-identical missing original.
     package func relink(_ photo: Photo, baseline: RawBaseline?) throws {
         let original = try Original(photo)
         guard try read(file(original)) == nil else { throw EditFileError.changed }
-        let fingerprint = try digest(photo.url)
         guard FileManager.default.fileExists(atPath: directory.path) else { throw EditFileError.missing }
         let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-        let matches = files.filter { $0.pathExtension == "json" }.compactMap { try? read($0) }.filter {
-            $0.original.size == original.size && $0.digest == fingerprint &&
-            !FileManager.default.fileExists(atPath: $0.path)
+        var match: EditDocument?
+        var fingerprint: Data?
+        for url in files where url.pathExtension == "json" {
+            try Task.checkCancellation()
+            guard let candidate = try? read(url), candidate.original.size == original.size,
+                  !FileManager.default.fileExists(atPath: candidate.path) else { continue }
+            if fingerprint == nil { fingerprint = try digest(photo.url) }
+            guard candidate.digest == fingerprint else { continue }
+            guard match == nil else { throw EditFileError.ambiguous }
+            match = candidate
         }
-        guard let match = matches.first else { throw EditFileError.missing }
-        guard matches.count == 1 else { throw EditFileError.ambiguous }
-        try save(photo, state: match.restore(baseline, url: photo.url), baseline: baseline)
+        guard let match else { throw EditFileError.missing }
+        try persist(photo, state: match.restore(baseline, url: photo.url), baseline: baseline, fingerprint: match.digest)
     }
 }

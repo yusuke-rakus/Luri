@@ -56,6 +56,15 @@ package struct Development: Equatable, Sendable {
     package var revision = 0
 
     package var isRaw: Bool { initialKelvin != nil }
+    // Only enabled corrections in application order can change the pixels of one source.
+    package func hasSameRendering(as other: Development) -> Bool {
+        guard crop == other.crop, initialKelvin == other.initialKelvin else { return false }
+        func corrections(_ layers: [AdjustmentLayer]) -> some Sequence<[Adjustment: Double]> {
+            layers.lazy.filter { $0.enabled && !$0.values.isEmpty }.map(\.values)
+        }
+        return corrections(layers).elementsEqual(corrections(other.layers))
+    }
+
     package var adjusted: Bool { crop != nil || layers.contains { $0.enabled && !$0.values.isEmpty } }
 
     package func value(_ key: Adjustment, at index: Int) -> Double {

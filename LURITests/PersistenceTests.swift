@@ -83,3 +83,26 @@ import Testing
     await queue.flush()
     #expect(try await queue.repository.load(photo)?.layers.first?.values[.contrast] == 50)
 }
+
+@Test func thumbnailSettingsFollowSavesAndRelinks() async throws {
+    let folder = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let repo = EditRepository(directory: folder.appending(path: "settings"))
+    let source = folder.appending(path: "source.jpg")
+    try makeFixture(source, type: .jpeg)
+    let alias = folder.appending(path: "alias.jpg")
+    try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: source)
+    let photo = Photo(source)
+    let linked = Photo(alias)
+    #expect(try await repo.load(linked, thumbnail: true) == nil)
+    let state = Development(initialKelvin: nil, layers: [AdjustmentLayer(values: [.contrast: 30])])
+    try await repo.save(photo, state: state, baseline: nil)
+    #expect(try await repo.load(linked, thumbnail: true)?.layers == state.layers)
+    let copy = folder.appending(path: "copy.jpg")
+    try FileManager.default.copyItem(at: source, to: copy)
+    let moved = Photo(copy)
+    #expect(try await repo.load(moved, thumbnail: true) == nil)
+    try FileManager.default.removeItem(at: source)
+    try await repo.relink(moved, baseline: nil)
+    #expect(try await repo.load(moved, thumbnail: true)?.layers == state.layers)
+}

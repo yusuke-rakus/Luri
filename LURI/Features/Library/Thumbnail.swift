@@ -32,6 +32,7 @@ struct Thumbnail: View {
         .task(id: Load(photo: photo, edge: edge, revision: edits?.revision ?? 0)) {
             failed = false
             do {
+                try Task.checkCancellation()
                 var state = edits
                 if state == nil { state = try? await editor.saves.repository.load(photo, thumbnail: true) }
                 try Task.checkCancellation()
