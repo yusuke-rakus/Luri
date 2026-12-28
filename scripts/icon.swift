@@ -26,8 +26,7 @@ func uint32(_ value: Int) -> Data {
 let sizes = [("icp4", 16), ("ic11", 32), ("icp5", 32), ("ic12", 64),
              ("ic07", 128), ("ic13", 256), ("ic08", 256), ("ic14", 512),
              ("ic09", 512), ("ic10", 1024)]
-var chunks = Data()
-for (type, size) in sizes {
+func resizedPNG(_ size: Int) -> Data {
     guard let context = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8,
                                   bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
@@ -42,9 +41,17 @@ for (type, size) in sizes {
     }
     CGImageDestinationAddImage(destination, resized, nil)
     guard CGImageDestinationFinalize(destination) else { fail("PNG を作成できません。") }
+    return png as Data
+}
+
+var chunks = Data()
+var images = [Int: Data]()
+for (type, size) in sizes {
+    let png = images[size] ?? resizedPNG(size)
+    images[size] = png
     chunks.append(Data(type.utf8))
-    chunks.append(uint32(png.length + 8))
-    chunks.append(png as Data)
+    chunks.append(uint32(png.count + 8))
+    chunks.append(png)
 }
 var icon = Data("icns".utf8)
 icon.append(uint32(chunks.count + 8))
