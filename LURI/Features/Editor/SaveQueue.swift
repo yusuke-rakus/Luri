@@ -71,6 +71,7 @@ final class SaveQueue {
         editor.exportTask?.cancel()
         editor.chat?.stop()
         Task {
+            await editor.restoration?.value
             await editor.assistant.shutdown()
             await editor.exportTask?.value
             while true {

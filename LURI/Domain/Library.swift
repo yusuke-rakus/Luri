@@ -8,7 +8,10 @@ package struct FileID: Hashable, Sendable {
     private let key: Key
 
     package init(_ url: URL) {
-        let canonical = url.standardizedFileURL.resolvingSymlinksInPath()
+        self.init(canonical: url.standardizedFileURL.resolvingSymlinksInPath())
+    }
+
+    fileprivate init(canonical: URL) {
         if let attrs = try? FileManager.default.attributesOfItem(atPath: canonical.path),
            let volume = attrs[.systemNumber] as? NSNumber, let inode = attrs[.systemFileNumber] as? NSNumber {
             key = .file(volume.uint64Value, inode.uint64Value)
@@ -23,12 +26,14 @@ package struct Photo: Identifiable, Hashable, Sendable {
     package let url: URL
     package let modified: Date?
     package let size: Int?
-    package var name: String { url.lastPathComponent }
+    package let name: String
 
     package init(_ url: URL) {
         self.url = url
-        id = FileID(url)
-        let info = try? url.resolvingSymlinksInPath().resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+        name = url.lastPathComponent
+        let canonical = url.standardizedFileURL.resolvingSymlinksInPath()
+        id = FileID(canonical: canonical)
+        let info = try? canonical.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
         modified = info?.contentModificationDate
         size = info?.fileSize
     }
@@ -46,7 +51,38 @@ package enum TileSize: String, CaseIterable {
 package struct PhotoGroup: Identifiable, Sendable {
     package let id: GroupID
     package var folder: URL?
-    package var photos: [Photo] = []
+    package fileprivate(set) var photos: [Photo] = []
+    fileprivate var positions: [FileID: Int] = [:]
+
+    package func position(of id: FileID) -> Int? { positions[id] }
+
+    package struct Listing: Sendable {
+        fileprivate let photos: [Photo]
+        fileprivate let positions: [FileID: Int]
+        fileprivate let removed: [FileID]
+    }
+
+    func listing(contents: [FileID: Photo]?) -> Listing {
+        var removed = [FileID]()
+        var sorted = photos
+        if let contents {
+            sorted = photos.compactMap { photo in
+                if let updated = contents[photo.id] { return updated }
+                removed.append(photo.id)
+                return nil
+            }
+        }
+        sorted.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        let positions = Dictionary(uniqueKeysWithValues: sorted.indices.lazy.map { (sorted[$0].id, $0) })
+        return Listing(photos: sorted, positions: positions, removed: removed)
+    }
+
+    @concurrent
+    package func scanResult(contents: [FileID: Photo]) async throws -> Listing {
+        try Task.checkCancellation()
+        return listing(contents: contents)
+    }
+
     package var missing: [URL] = []
     package var scanning = false
     package var message: String?
@@ -68,7 +104,7 @@ package enum GroupInsertion {
     case before, after
 }
 
-package struct Library {
+package struct Library: Sendable {
     package var groups: [PhotoGroup] = []
     package private(set) var selected: Photo?
     package private(set) var request: Request?
@@ -94,7 +130,6 @@ package struct Library {
     package mutating func prepare(_ group: PhotoGroup) -> Int {
         if let index = index(of: group.id) {
             groups[index].folder = group.folder
-            groups[index].expanded = true
             groups[index].message = nil
             return index
         }
@@ -106,22 +141,22 @@ package struct Library {
 
     package mutating func append(_ photos: [Photo], to index: Int) {
         for photo in photos where registered.insert(photo.id).inserted {
+            let position = groups[index].photos.count
+            groups[index].positions[photo.id] = position
             groups[index].photos.append(photo)
         }
     }
 
-    // Only prune stale entries after a successful rescan. Cancellation preserves the old list.
-    package mutating func finish(_ index: Int, contents: [FileID: Photo]) {
-        if groups[index].folder != nil {
-            groups[index].photos = groups[index].photos.compactMap { photo in
-                guard let updated = contents[photo.id] else {
-                    registered.remove(photo.id)
-                    return nil
-                }
-                return updated
-            }
-        }
-        groups[index].photos.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    package mutating func sortLoosePhotos(_ index: Int) {
+        let listing = groups[index].listing(contents: nil)
+        finish(index, listing: listing)
+    }
+
+    // Only prune after a successful scan. Keep current group order and expansion.
+    package mutating func finish(_ index: Int, listing: PhotoGroup.Listing) {
+        registered.subtract(listing.removed)
+        groups[index].photos = listing.photos
+        groups[index].positions = listing.positions
         groups[index].scanning = false
         if let selected, !registered.contains(selected.id) { select(nil) }
     }
