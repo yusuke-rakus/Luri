@@ -35,11 +35,27 @@ struct CropOverlay: View {
                     context.stroke(grid, with: .color(.white.opacity(0.85)), lineWidth: 0.75)
                 }.allowsHitTesting(false)
                 target(4, box, scale)
-                ForEach([0, 1, 2, 3, 5, 6, 7, 8], id: \.self) { index in
+                // Place corners above the edge strips so diagonal resizing wins at their intersections.
+                ForEach([1, 3, 5, 7, 0, 2, 6, 8], id: \.self) { index in
                     target(index, box, scale)
                 }
             }
         }.onAppear { focus = 4 }
+    }
+
+    private func pointer(for index: Int) -> PointerStyle {
+        switch index {
+        case 0: .frameResize(position: .topLeading)
+        case 1: .frameResize(position: .top)
+        case 2: .frameResize(position: .topTrailing)
+        case 3: .frameResize(position: .leading)
+        case 4: start != nil && focus == 4 ? .grabActive : .grabIdle
+        case 5: .frameResize(position: .trailing)
+        case 6: .frameResize(position: .bottomLeading)
+        case 7: .frameResize(position: .bottom)
+        case 8: .frameResize(position: .bottomTrailing)
+        default: .default
+        }
     }
 
     private func target(_ index: Int, _ box: CGRect, _ scale: CGFloat) -> some View {
@@ -55,8 +71,11 @@ struct CropOverlay: View {
                     .shadow(color: .black, radius: 2)
             }
         }
-        .frame(width: moving ? box.width : 26, height: moving ? box.height : 26)
+        // Keep the middle available for moving even when the selection is small.
+        .frame(width: handle.x == 0 ? box.width : min(26, box.width / 2),
+               height: handle.y == 0 ? box.height : min(26, box.height / 2))
         .contentShape(Rectangle())
+        .pointerStyle(pointer(for: index))
         .focusable().focused($focus, equals: index).focusEffectDisabled()
         .onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow]) { key in
             let amount: CGFloat = key.modifiers.contains(.shift) ? 10 : 1
