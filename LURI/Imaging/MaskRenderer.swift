@@ -121,7 +121,7 @@ extension Frame {
         try Task.checkCancellation()
         let scale = min(1, 1200 / CGFloat(max(image.width, image.height)))
         let input = CIImage(cgImage: image).transformed(by: .init(scaleX: scale, y: scale), highQualityDownsample: true)
-        let renderer = MaskRenderer(source: input, regions: RegionAnalysis(input))
+        let renderer = MaskRenderer(source: input, regions: regions)
         let tint = CIImage(color: CIColor(red: 1, green: 0, blue: 0.15, alpha: 0.55))
             .cropped(to: input.extent).composited(over: input)
         let overlay = masks.isEmpty ? input : tint.applyingFilter("CIBlendWithMask", parameters: [

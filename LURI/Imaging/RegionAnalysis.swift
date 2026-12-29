@@ -6,6 +6,7 @@ import Vision
 final class RegionAnalysis: Sendable {
     private let maps = Mutex<[MaskKind: CIImage]>([:])
     let original: CIImage
+    let targets = Mutex<[SceneTarget: CIImage]>([:])
 
     init(_ image: CIImage) {
         let scale = min(1, 1024 / max(image.extent.width, image.extent.height))
