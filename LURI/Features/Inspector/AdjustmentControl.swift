@@ -73,7 +73,7 @@ struct AdjustmentControl: View {
             }.frame(height: 20).monospacedDigit()
             AdjustmentSlider(value: value, origin: store.current.inheritedValue(key, at: store.index),
                              limits: limits, step: key == .exposure ? 0.01 : key == .rotation ? 0.1 : 1,
-                             set: set, adjusting: editor.adjusting)
+                             gradient: MixerTracks.gradients[key], set: set, adjusting: editor.adjusting)
                 .accessibilityLabel(key.rawValue).accessibilityValue(formatted)
                 .simultaneousGesture(TapGesture(count: 2).onEnded { reset() })
         }
@@ -87,6 +87,7 @@ private struct AdjustmentSlider: View {
     let origin: Double
     let limits: ClosedRange<Double>
     let step: Double
+    let gradient: Gradient?
     let set: (Double) -> Void
     let adjusting: (Bool) -> Void
     @ViewState private var dragOffset: CGFloat?
@@ -118,9 +119,17 @@ private struct AdjustmentSlider: View {
                     var mask = Path(track)
                     mask.addRect(CGRect(x: x - 12, y: 0, width: 24, height: size.height))
                     context.clip(to: mask, style: FillStyle(eoFill: true))
-                    context.fill(Path(roundedRect: track, cornerRadius: 1.5), with: .color(Color.primary.opacity(0.23)))
-                    let segment = CGRect(x: min(start, x), y: track.minY, width: abs(start - x), height: 3)
-                    context.fill(Path(segment), with: .color(Color.primary.opacity(0.82)))
+                    let rail = Path(roundedRect: track, cornerRadius: 1.5)
+                    if let gradient {
+                        context.opacity = hovering || dragOffset != nil ? 1 : 0.72
+                        context.fill(rail, with: .linearGradient(gradient,
+                            startPoint: CGPoint(x: 6.5, y: track.midY),
+                            endPoint: CGPoint(x: 6.5 + width, y: track.midY)))
+                    } else {
+                        context.fill(rail, with: .color(Color.primary.opacity(0.23)))
+                        let segment = CGRect(x: min(start, x), y: track.minY, width: abs(start - x), height: 3)
+                        context.fill(Path(segment), with: .color(Color.primary.opacity(0.82)))
+                    }
                 }
                 Circle().fill(thumbColor)
                     .frame(width: 13, height: 13)
@@ -151,4 +160,34 @@ private struct AdjustmentSlider: View {
             Slider(value: Binding(get: { value }, set: { set($0) }), in: limits, step: step)
         }
     }
+}
+
+private enum MixerTracks {
+    // Representative hues match the interpolation anchors in Correction.mixer.
+    static let gradients: [Adjustment: Gradient] = {
+        var tracks: [Adjustment: Gradient] = [:]
+        for band in MixerBand.allCases {
+            let degrees: Double = switch band {
+            case .red: 0
+            case .orange: 30
+            case .yellow: 60
+            case .green: 120
+            case .aqua: 180
+            case .blue: 240
+            case .purple: 270
+            case .magenta: 315
+            }
+            func color(_ offset: Double = 0, saturation: Double = 0.8) -> Color {
+                let hue = (degrees + offset + 360).truncatingRemainder(dividingBy: 360) / 360
+                return Color(hue: hue, saturation: saturation, brightness: 0.93)
+            }
+            let keys = band.keys
+            let range = keys[0].limits(raw: false)
+            tracks[keys[0]] = Gradient(colors: stride(from: range.lowerBound, through: range.upperBound,
+                                                     by: 15).map { color($0) })
+            tracks[keys[1]] = Gradient(colors: [Color(white: 0.45), color(saturation: 0.5), color(saturation: 1)])
+            tracks[keys[2]] = Gradient(colors: [.black, color(), .white])
+        }
+        return tracks
+    }()
 }
