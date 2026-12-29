@@ -101,6 +101,10 @@ struct SettingsView: View {
         return SettingsCategory.allCases.filter { $0.rawValue.localizedCaseInsensitiveContains(query) }
     }
 
+    #if DEBUG
+    @ObservedObject private var injection = HotReload.shared
+    #endif
+
     var body: some View {
         let isDark = appearance.resolvedIsDark(for: colorScheme)
         let activeColors = appearance.colors(isDark: isDark)
@@ -351,6 +355,10 @@ private struct ThemePicker: View {
     @ViewState private var highlighted: AppearanceTheme?
     @FocusState private var focused: Bool
 
+    #if DEBUG
+    @ObservedObject private var injection = HotReload.shared
+    #endif
+
     var body: some View {
         Button {
             highlighted = nil
@@ -455,6 +463,10 @@ private struct HexColorControl: View {
         self._hexText = ViewState(initialValue: rgb.hex)
     }
 
+    #if DEBUG
+    @ObservedObject private var injection = HotReload.shared
+    #endif
+
     var body: some View {
         HStack(spacing: 16) {
             ColorPicker("", selection: Binding(
@@ -503,6 +515,10 @@ private struct Miniature: View {
     let mode: AppearanceMode
     let accent: Color
     let selection: Color
+
+    #if DEBUG
+    @ObservedObject private var injection = HotReload.shared
+    #endif
 
     var body: some View {
         HStack(spacing: 0) {

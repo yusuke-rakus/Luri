@@ -21,6 +21,10 @@ struct PhotoGrid: View {
     private let gap: CGFloat = 12
     private let margin: CGFloat = 16
 
+    #if DEBUG
+    @ObservedObject private var injection = HotReload.shared
+    #endif
+
     var body: some View {
         GeometryReader { geometry in
             let available = max(1, geometry.size.width - 2 * margin)

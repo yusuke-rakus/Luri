@@ -10,6 +10,10 @@ struct DevelopInspector: View {
     @ViewState private var color = true
     @ViewState private var info = false
 
+    #if DEBUG
+    @ObservedObject private var injection = HotReload.shared
+    #endif
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
