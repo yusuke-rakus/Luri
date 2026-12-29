@@ -135,18 +135,6 @@ struct LibraryView: View {
                 Button {
                     toggleExpansion(of: group.id)
                 } label: {
-                    Image(systemName: "chevron.right")
-                        .font(.caption.bold())
-                        .rotationEffect(.degrees(group.expanded ? 90 : 0))
-                        .frame(width: 14, height: 18)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .controlHover()
-                .accessibilityLabel(group.expanded ? "フォルダを閉じる" : "フォルダを展開")
-                Button {
-                    toggleExpansion(of: group.id)
-                } label: {
                     Group {
                         if group.folder == nil {
                             Image(systemName: "photo.stack")
@@ -172,13 +160,13 @@ struct LibraryView: View {
                 }
                 .frame(minHeight: 20)
                 .contentShape(Rectangle())
-                .onTapGesture(count: 2) { editor.showGrid(group.id) }
+                .onTapGesture { editor.showGrid(group.id) }
                 .focusable(interactions: .activate)
                 .onKeyPress(keys: [.return, .space], phases: .down) { _ in
                     editor.showGrid(group.id)
                     return .handled
                 }
-                .help("ダブルクリックで写真を一覧表示")
+                .help("写真を一覧表示")
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(group.name)
                 .accessibilityValue("\(group.photos.count)枚")
