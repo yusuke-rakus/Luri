@@ -3,7 +3,10 @@ import Testing
 @testable import LURICore
 
 private func red(_ image: CIImage, _ x: Int, _ y: Int) -> Float {
-    sample(image, x, y)[0]
+    var pixel = [Float](repeating: 0, count: 4)
+    Imaging.context.render(image, toBitmap: &pixel, rowBytes: 16,
+                           bounds: CGRect(x: x, y: y, width: 1, height: 1), format: .RGBAf, colorSpace: Imaging.linear)
+    return pixel[0]
 }
 
 private func field(_ color: CIColor = .red) -> CIImage {
