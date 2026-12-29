@@ -13,6 +13,10 @@ struct EditorView: View {
     @ViewState private var availableHeight: CGFloat = 600
     @ViewState private var dragStart: CGFloat?
 
+    #if DEBUG
+    @ObservedObject private var injection = HotReload.shared
+    #endif
+
     var body: some View {
         Group {
             if editor.showSettings {

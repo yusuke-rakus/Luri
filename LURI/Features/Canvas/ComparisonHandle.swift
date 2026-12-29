@@ -7,6 +7,10 @@ struct ComparisonHandle: View {
     @ViewState private var hovering = false
     @ViewState private var start: CGFloat?
 
+    #if DEBUG
+    @ObservedObject private var injection = HotReload.shared
+    #endif
+
     var body: some View {
         GeometryReader { proxy in
             let pixels = editor.pixels

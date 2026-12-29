@@ -5,6 +5,10 @@ struct ReferenceThumbnail: View {
     let reference: ReferenceImage
     let size: CGFloat
 
+    #if DEBUG
+    @ObservedObject private var injection = HotReload.shared
+    #endif
+
     var body: some View {
         if let image = NSImage(data: reference.jpeg) {
             Image(nsImage: image).resizable().scaledToFit()
@@ -24,6 +28,10 @@ struct ReferencePicker: View {
     @ViewState private var preview: ReferenceImage?
     @ViewState private var error: String?
     @ViewState private var loading: Task<Void, Never>?
+
+    #if DEBUG
+    @ObservedObject private var injection = HotReload.shared
+    #endif
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {

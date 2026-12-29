@@ -7,6 +7,10 @@ struct LayerList: View {
     @Environment(Appearance.self) private var appearance
     @Environment(\.colorScheme) private var colorScheme
 
+    #if DEBUG
+    @ObservedObject private var injection = HotReload.shared
+    #endif
+
     var body: some View {
         VStack(spacing: 2) {
             ForEach(Array(store.current.layers.enumerated()), id: \.element.id) { i, layer in

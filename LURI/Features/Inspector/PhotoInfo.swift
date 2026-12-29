@@ -12,6 +12,10 @@ struct PhotoInfo: View {
         }
     }
 
+    #if DEBUG
+    @ObservedObject private var injection = HotReload.shared
+    #endif
+
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
             if let photo = editor.library.selected {

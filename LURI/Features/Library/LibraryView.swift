@@ -13,6 +13,10 @@ struct LibraryView: View {
     @ViewState private var contentBottom: CGFloat = 0
     @ViewState private var viewport: CGRect = .zero
 
+    #if DEBUG
+    @ObservedObject private var injection = HotReload.shared
+    #endif
+
     var body: some View {
         VStack(spacing: 0) {
             HStack {

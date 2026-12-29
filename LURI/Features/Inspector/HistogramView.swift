@@ -8,6 +8,10 @@ struct HistogramView: View {
 
     @Bindable var editor: Editor
 
+    #if DEBUG
+    @ObservedObject private var injection = HotReload.shared
+    #endif
+
     var body: some View {
         let stats = editor.histogram
         VStack(spacing: 8) {

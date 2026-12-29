@@ -30,6 +30,10 @@ struct AdjustmentControl: View {
         editor.inputActive = false
     }
 
+    #if DEBUG
+    @ObservedObject private var injection = HotReload.shared
+    #endif
+
     var body: some View {
         VStack(spacing: 1) {
             HStack {
@@ -97,6 +101,10 @@ private struct AdjustmentSlider: View {
     private func move(_ delta: Double) {
         set(min(limits.upperBound, max(limits.lowerBound, value + delta)))
     }
+
+    #if DEBUG
+    @ObservedObject private var injection = HotReload.shared
+    #endif
 
     var body: some View {
         GeometryReader { proxy in

@@ -13,6 +13,10 @@ struct AssistantPanel: View {
         !chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    #if DEBUG
+    @ObservedObject private var injection = HotReload.shared
+    #endif
+
     var body: some View {
         VStack(spacing: 8) {
             HStack {
@@ -170,6 +174,10 @@ private struct ModelControls: View {
         if let effort = editor.inference.effort { return effort.capitalized }
         return model?.defaultEffort.capitalized ?? "—"
     }
+
+    #if DEBUG
+    @ObservedObject private var injection = HotReload.shared
+    #endif
 
     var body: some View {
         HStack(spacing: 10) {
@@ -357,6 +365,10 @@ private struct EffortTrack: View {
         let value = efforts[min(max(0, position), efforts.count - 1)]
         if selection != value { selection = value }
     }
+
+    #if DEBUG
+    @ObservedObject private var injection = HotReload.shared
+    #endif
 
     var body: some View {
         if !efforts.isEmpty {

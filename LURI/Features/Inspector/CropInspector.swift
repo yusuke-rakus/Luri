@@ -7,6 +7,10 @@ struct CropInspector: View {
     @Environment(Appearance.self) private var appearance
     @Environment(\.colorScheme) private var colorScheme
 
+    #if DEBUG
+    @ObservedObject private var injection = HotReload.shared
+    #endif
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Label("トリミング", systemImage: "crop").font(.headline)

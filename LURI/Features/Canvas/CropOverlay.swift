@@ -7,6 +7,10 @@ struct CropOverlay: View {
     @ViewState private var start: CropRect?
     private let names = ["左上", "上", "右上", "左", "枠を移動", "右", "左下", "下", "右下"]
 
+    #if DEBUG
+    @ObservedObject private var injection = HotReload.shared
+    #endif
+
     var body: some View {
         GeometryReader { proxy in
             let r = session.rect

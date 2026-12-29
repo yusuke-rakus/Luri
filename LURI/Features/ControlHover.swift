@@ -61,6 +61,10 @@ struct InspectorToggleButton: View {
     let isVisible: Bool
     let action: () -> Void
 
+    #if DEBUG
+    @ObservedObject private var injection = HotReload.shared
+    #endif
+
     var body: some View {
         let title = isVisible ? "調整パネルを隠す" : "調整パネルを表示"
         Button(title, systemImage: "sidebar.right", action: action)
@@ -74,6 +78,10 @@ private struct PanelToggleButton: View {
     let title: String
     let help: String
     let action: () -> Void
+
+    #if DEBUG
+    @ObservedObject private var injection = HotReload.shared
+    #endif
 
     var body: some View {
         Button(action: action) {

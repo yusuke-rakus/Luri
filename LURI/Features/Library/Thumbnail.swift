@@ -16,6 +16,10 @@ struct Thumbnail: View {
         let revision: Int
     }
 
+    #if DEBUG
+    @ObservedObject private var injection = HotReload.shared
+    #endif
+
     var body: some View {
         // Bucket physical pixels so that resizing the window doesn't trigger a decode for every point.
         let edge = [48, 128, 256, 384, 512, 768].first { CGFloat($0) >= width * scale } ?? 768

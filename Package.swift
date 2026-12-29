@@ -8,7 +8,10 @@ let package = Package(
     targets: [
         .target(name: "LURICore", path: "LURI", exclude: ["App", "Features"]),
         .executableTarget(name: "LURI", dependencies: ["LURICore"], path: "LURI",
-                          exclude: ["AI", "Domain", "Imaging", "Infrastructure", "App/Info.plist"]),
+                          exclude: ["AI", "Domain", "Imaging", "Infrastructure", "App/Info.plist"],
+                          linkerSettings: [
+                              .unsafeFlags(["-Xlinker", "-interposable"], .when(configuration: .debug))
+                          ]),
         .testTarget(name: "LURITests", dependencies: ["LURICore", "LURI"], path: "LURITests"),
     ]
 )

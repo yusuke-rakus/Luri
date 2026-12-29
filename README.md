@@ -8,6 +8,13 @@
 
 macOS 26 以上、Metal 対応 Mac、Swift 6.2 以上と macOS 26 以上の SDK、mise が必要です。Command Line Tools だけでビルドできます。手動現像に Codex や追加パッケージは不要です。
 
+Xcode では `Package.swift` を開き、上部で「LURI / My Mac」を選んで ▶︎（⌘R）を押します。Xcode から直接起動した場合、写真の登録と編集履歴の保存先は下記の開発版とは別です。
+
+**Xcode でホットリロードする場合**は、[InjectionNext](https://github.com/johnno1962/InjectionNext/releases)（確認版 2.0.1）を `/Applications/InjectionNext.app` に置きます。標準の Debug 構成で ▶︎ を押すと自動で起動し、この Mac 上で接続します。コンソールに `Watching directory` が出たら、`LURI/Features` の SwiftUI 画面の文字や色を変更して保存すると、数秒後に実行中の画面が更新されます。
+
+- 保存プロパティの追加、関数の引数変更、`LURICore` の変更、反映に失敗した場合は ⌘R で再実行します。新しい SwiftUI ビューには `LibraryView` と同じ `#if DEBUG` 内の `@ObservedObject` を追加します。
+- InjectionNext がない場合も起動できます。以下の `mise run dev` は別のアプリを再起動するため、Xcode で作業するときは併用せず、実行中ならターミナルで Ctrl+C で監視を止めます。
+
 ~~~sh
 mise run dev
 ~~~
