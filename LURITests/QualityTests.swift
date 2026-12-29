@@ -78,3 +78,31 @@ import LURICore
     #expect(editor.histogram?.mask !== mask)
     await editor.saves.flush()
 }
+
+@Test @MainActor func analyzedDragPublishesOnlyCurrentEdits() async throws {
+    let folder = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let url = folder.appending(path: "face.jpg")
+    try makeFixture(url, type: .jpeg)
+    let editor = Editor(repository: EditRepository(directory: folder.appending(path: "settings")))
+    editor.add([url])
+    try await waitForPreview { editor.histogram?.quick == false }
+    let store = try #require(editor.store)
+    let before = try #require(editor.developed)
+    editor.adjusting(true)
+    editor.edit(.set(store.selected, .faceLight, 40, .relative))
+    for value in [-1.0, -2, -3] {
+        editor.edit(.set(store.selected, .exposure, value, .ev))
+    }
+    // The last complete preview remains visible until the background work finishes.
+    #expect(editor.developed === before)
+    try await waitForPreview { editor.histogram?.quick == true }
+    let quick = sample(try #require(editor.developed))
+    #expect(abs(quick[0] - sample(before)[0] / 8) < 0.01)
+    editor.edit(.set(store.selected, .exposure, -1, .ev))
+    editor.adjusting(false)
+    try await waitForPreview { editor.histogram?.quick == false }
+    let final = sample(try #require(editor.developed))
+    #expect(abs(final[0] - sample(before)[0] / 2) < 0.01)
+    await editor.saves.flush()
+}

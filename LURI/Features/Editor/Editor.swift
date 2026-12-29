@@ -5,6 +5,7 @@ import LURICore
 
 @Observable @MainActor
 final class Editor {
+    var copiedLayer: AdjustmentLayer?
     let saves: SaveQueue
     let assistant: any AssistantClient
     var showAssistant = false {
@@ -194,25 +195,28 @@ final class Editor {
         analysis?.cancel()
         analyzedState = nil
         histogram = nil
-        if store.dragging, let dragPreview {
+        let drag = store.dragging ? dragPreview : nil
+        func present(_ result: CIImage) {
             presentation = sample
-            let result = dragPreview.render(state)
             fullPreview = result
             quickPreview = nil
-            analyze(result, state: state, store: store, quick: true)
+            analyze(result, state: state, store: store, quick: drag != nil)
+        }
+        if let result = drag?.renderImmediately(state) {
+            present(result)
             return
         }
         preview = Task {
             do {
-                var uncropped = state
-                uncropped.crop = nil
-                let result = try await renderer.render(uncropped)
-                guard !Task.isCancelled, library.request == request,
-                      store.current.revision == state.revision, !store.dragging else { return }
-                presentation = sample
-                fullPreview = result
-                quickPreview = nil
-                analyze(result, state: state, store: store, quick: false)
+                let result: CIImage
+                if let drag {
+                    result = try await drag.renderAnalyzed(state)
+                } else {
+                    result = try await renderer.render(state, includeMargins: true)
+                }
+                guard !Task.isCancelled, library.request == request, self.store === store,
+                      store.current.revision == state.revision, store.dragging == (drag != nil) else { return }
+                present(result)
             } catch {
                 if !Task.isCancelled { notice = "プレビューを更新できませんでした。" }
             }
