@@ -273,19 +273,39 @@ package struct AdjustmentLayer: Identifiable, Equatable, Sendable {
     package let id: UUID
     package let source: Source
 
-    package init(id: UUID = UUID(), source: Source = .manual, enabled: Bool = true, values: [Adjustment: Double] = [:]) {
+    package init(id: UUID = UUID(), source: Source = .manual, enabled: Bool = true, values: [Adjustment: Double] = [:],
+                 curves: Curves = [:], style: LayerStyle = .init(), cube: ColorCube? = nil) {
+        self.cube = cube
         self.id = id
         self.source = source
         self.enabled = enabled
         self.values = values
+        self.curves = curves
+        self.style = style
     }
+    package var cube: ColorCube?
+    package var style: LayerStyle
+    package var curves: Curves
+    var isActive: Bool { enabled && style.opacity > 0 && !isEmpty }
+
+    func isValid(raw: Bool) -> Bool {
+        style.valid && (values[.lut] == 3) == (cube != nil)
+            && curves.values.allSatisfy { !$0.isEmpty && CurvePoint.valid($0) }
+            && values.allSatisfy { $0.key.accepts($0.value, raw: raw) }
+    }
+
+    package var isEmpty: Bool { values.isEmpty && curves.isEmpty }
     package var enabled = true
     package var values: [Adjustment: Double] = [:]
 }
 
 package enum Edit: Sendable {
+    case importCube(UUID, ColorCube)
+    case style(UUID, LayerStyle), duplicate(UUID), paste(UUID, AdjustmentLayer)
+    case wheel(UUID, GradeZone, hue: Double, saturation: Double)
     case setCrop(CropRect?)
-    case addAI([Adjustment: Double])
+    case addAI([Adjustment: Double], curves: Curves = [:], style: LayerStyle = .init())
+    case curve(UUID, CurveChannel, [CurvePoint]), resetCurves(UUID)
     case add, delete(UUID), move(UUID, Int), toggle(UUID)
     case set(UUID, Adjustment, Double, Adjustment.Unit)
     case reset(UUID, Adjustment?)
@@ -301,23 +321,43 @@ package struct Development: Equatable, Sendable {
     // Only enabled corrections in application order can change the pixels of one source.
     package func hasSameRendering(as other: Development) -> Bool {
         guard crop == other.crop, initialKelvin == other.initialKelvin else { return false }
-        func corrections(_ layers: [AdjustmentLayer]) -> some Sequence<[Adjustment: Double]> {
-            layers.lazy.filter { $0.enabled && !$0.values.isEmpty }.map(\.values)
+        func corrections(_ layers: [AdjustmentLayer]) -> some Sequence<AdjustmentLayer> {
+            layers.lazy.filter(\.isActive)
         }
-        return corrections(layers).elementsEqual(corrections(other.layers))
+        return corrections(layers).elementsEqual(corrections(other.layers)) {
+            $0.cube == $1.cube && $0.values == $1.values && $0.curves == $1.curves && $0.style == $1.style
+        }
     }
 
-    package var adjusted: Bool { crop != nil || layers.contains { $0.enabled && !$0.values.isEmpty } }
+    func aiLayer(id: UUID = UUID(), values: [Adjustment: Double], curves: Curves, style: LayerStyle) -> AdjustmentLayer? {
+        let cube = values[.lut] == 3 ? availableCube : nil
+        let layer = AdjustmentLayer(id: id, source: .ai, values: values, curves: curves, style: style, cube: cube)
+        return layer.isValid(raw: isRaw) ? layer : nil
+    }
+
+    package var availableCube: ColorCube? {
+        layers.last { $0.enabled && $0.cube != nil }?.cube
+    }
+
+    package var adjusted: Bool { crop != nil || layers.contains(where: \.isActive) }
 
     package func value(_ key: Adjustment, at index: Int) -> Double {
         layers[index].values[key] ?? inheritedValue(key, at: index)
     }
 
     package func inheritedValue(_ key: Adjustment, at index: Int) -> Double {
-        guard key == .temperature, let initialKelvin else { return 0 }
-        for layer in layers[..<index].reversed() where layer.enabled {
+        guard key == .temperature, let initialKelvin else { return key.defaultValue }
+        for layer in layers[..<index].reversed() where layer.enabled && layer.style.global {
             if let value = layer.values[key] { return value }
         }
         return initialKelvin
+    }
+}
+
+extension Dictionary where Key == Adjustment, Value == Double {
+    func value(_ key: Adjustment) -> Double { self[key] ?? key.defaultValue }
+    func fraction(_ key: Adjustment) -> Double { value(key) / 100 }
+    func hasChanges(_ keys: Adjustment...) -> Bool {
+        keys.contains { value($0) != $0.defaultValue }
     }
 }
