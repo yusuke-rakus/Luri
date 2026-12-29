@@ -10,7 +10,7 @@ extension CIImage {
         ]).applyingFilter("CIColorClamp")
     }
 
-    private func affineRGB(gain: CGFloat = 1, lift: CGFloat = 0) -> CIImage {
+    func affineRGB(gain: CGFloat = 1, lift: CGFloat = 0) -> CIImage {
         applyingFilter("CIColorMatrix", parameters: [
             "inputRVector": CIVector(x: gain, y: 0, z: 0, w: 0),
             "inputGVector": CIVector(x: 0, y: gain, z: 0, w: 0),
@@ -19,7 +19,7 @@ extension CIImage {
         ])
     }
 
-    private func blend(_ adjusted: CIImage, from start: CGFloat, to end: CGFloat) -> CIImage {
+    func blend(_ adjusted: CIImage, from start: CGFloat, to end: CGFloat) -> CIImage {
         adjusted.applyingFilter("CIBlendWithMask", parameters: [
             kCIInputBackgroundImageKey: self, kCIInputMaskImageKey: ramp(from: start, to: end)
         ])
