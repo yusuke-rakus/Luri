@@ -8,5 +8,5 @@ import Testing
     let before = sample(image)
     let after = sample(image.adjustScene([.nearLight: 60], regions: regions))
     #expect(after[0] > before[0])
-    #expect(after.allSatisfy(\.isFinite))
+    #expect(after.allSatisfy { $0.isFinite })
 }
