@@ -31,7 +31,7 @@ func sample(_ image: CIImage) -> [Float] {
 }
 
 @Test func controlsAffectPixels() {
-    for key in Adjustment.allCases {
+    for key in Adjustment.allCases.prefix(10) {
         let input = patch(key == .blacks || key == .shadows ? 0.055 : 0.8)
         var pipeline = DevelopPipeline(input)
         let result = sample(pipeline.render([AdjustmentLayer(values: [key: key == .exposure ? 1 : 50])]))

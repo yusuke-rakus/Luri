@@ -46,7 +46,7 @@ struct DevelopInspector: View {
                     Divider()
                     adjustments("ライト", Array(Adjustment.allCases.prefix(6)), store, $light)
                     Divider()
-                    adjustments("カラー", Array(Adjustment.allCases.dropFirst(6)), store, $color)
+                    adjustments("カラー", Array(Adjustment.allCases.dropFirst(6).prefix(4)), store, $color)
                     Divider()
                 }
                 if editor.library.selected != nil {

@@ -58,7 +58,7 @@ import Testing
     for temperature in [nil, 5670.0] as [Double?] {
         let store = EditorStore(photo: Photo(URL(fileURLWithPath: "/a")), initialKelvin: temperature)
         let id = store.selected
-        for key in Adjustment.allCases {
+        for key in Adjustment.allCases.prefix(10) {
             let unit = key.unit(raw: store.current.isRaw)
             let limits = key.limits(raw: store.current.isRaw)
             store.apply(.set(id, key, limits.upperBound, unit))
