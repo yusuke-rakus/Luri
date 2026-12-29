@@ -12,15 +12,15 @@ struct AdjustmentControl: View {
     private var value: Double { store.current.value(key, at: store.index) }
     private var unit: Adjustment.Unit { key.unit(raw: store.current.isRaw) }
     private var limits: ClosedRange<Double> { key.limits(raw: store.current.isRaw) }
-    private var number: String { String(format: key == .exposure ? "%.2f" : "%.0f", value) }
+    private var number: String { String(format: key == .exposure ? "%.2f" : key == .rotation ? "%.1f" : "%.0f", value) }
     private var formatted: String {
-        let sign = value > 0 && unit != .kelvin ? "+" : ""
+        let sign = value > 0 && limits.lowerBound < 0 ? "+" : ""
         return sign + number + (unit == .relative ? "" : " " + unit.rawValue)
     }
     private var changed: Bool { store.current.layers[store.index].values[key] != nil }
 
     private func set(_ value: Double) {
-        let precision: Double = key == .exposure ? 100 : 1
+        let precision: Double = key == .exposure ? 100 : key == .rotation ? 10 : 1
         editor.edit(.set(store.selected, key, (value * precision).rounded() / precision, unit))
     }
     private func reset() { editor.edit(.reset(store.selected, key)) }
@@ -37,7 +37,7 @@ struct AdjustmentControl: View {
     var body: some View {
         VStack(spacing: 1) {
             HStack {
-                Text(key.rawValue)
+                Text(key.label)
                 Spacer()
                 if editing {
                     TextField(key.rawValue, text: $draft)
@@ -72,7 +72,7 @@ struct AdjustmentControl: View {
                 }
             }.frame(height: 20).monospacedDigit()
             AdjustmentSlider(value: value, origin: store.current.inheritedValue(key, at: store.index),
-                             limits: limits, step: key == .exposure ? 0.01 : 1,
+                             limits: limits, step: key == .exposure ? 0.01 : key == .rotation ? 0.1 : 1,
                              set: set, adjusting: editor.adjusting)
                 .accessibilityLabel(key.rawValue).accessibilityValue(formatted)
                 .simultaneousGesture(TapGesture(count: 2).onEnded { reset() })
