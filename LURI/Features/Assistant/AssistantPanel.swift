@@ -13,6 +13,15 @@ struct AssistantPanel: View {
         !chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    private var modelIssue: String? {
+        if let error = editor.modelError { return error }
+        guard !editor.models.isEmpty, editor.resolvedInference == nil else { return nil }
+        if editor.inference.selectedModel(in: editor.models) == nil {
+            return "選択したモデルは利用できません。選び直してください。"
+        }
+        return "このモデルでは選択した推論強度を利用できません。選び直してください。"
+    }
+
     #if DEBUG
     @ObservedObject private var injection = HotReload.shared
     #endif
@@ -95,9 +104,38 @@ struct AssistantPanel: View {
                 Text("送信時に指示・縮小画像・添付した参考画像・有効な補正値・必要な明るさの集計を Codex 経由で OpenAI に送ります。新しいスレッドには直近3往復まで添えます。自動現像は最大\(editor.agentLimit)回送信して結果を適用します。")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            ModelControls(editor: editor)
-            HStack(alignment: .bottom) {
-                Button("参考画像・リンクを追加", systemImage: "paperclip") {
+            if let modelIssue {
+                Text(modelIssue).font(.caption).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            composer
+        }.padding(.horizontal, 16).padding(.bottom, 12)
+        .task { await chat.restore() }
+    }
+
+    private var composer: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            TextField(chat.reference == nil ? "写真の調整を依頼…" : "参考画像に近づける…", text: $chat.draft, axis: .vertical)
+                .lineLimit(1...3).textFieldStyle(.plain).focused($focused)
+                .onKeyPress(.return, phases: .down) { event in
+                    if let text = NSApp.keyWindow?.firstResponder as? NSTextView, text.hasMarkedText() {
+                        return .ignored
+                    }
+                    if event.modifiers.contains(.shift) {
+                        (NSApp.keyWindow?.firstResponder as? NSTextView)?.insertNewlineIgnoringFieldEditor(nil)
+                    } else if canSend { editor.send() }
+                    return .handled
+                }
+                .onSubmit { if canSend { editor.send() } }
+                .onExitCommand { focused = false }
+                .onChange(of: focused) { _, value in editor.inputActive = value }
+                .onDisappear { editor.inputActive = false }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 4)
+
+            HStack(spacing: 6) {
+                Button("参考画像・リンクを追加", systemImage: "plus") {
                     focused = false
                     pickingReference = true
                 }
@@ -109,31 +147,15 @@ struct AssistantPanel: View {
                     Button("参考画像を外す", systemImage: "xmark.circle.fill") { chat.reference = nil }
                         .buttonStyle(.plain).labelStyle(.iconOnly).help("参考画像を外す")
                 }
-                TextField(chat.reference == nil ? "写真の調整を依頼…" : "参考画像に近づける…", text: $chat.draft, axis: .vertical)
-                    .lineLimit(1...3).textFieldStyle(.plain).focused($focused)
-                    .onKeyPress(.return, phases: .down) { event in
-                        if let text = NSApp.keyWindow?.firstResponder as? NSTextView, text.hasMarkedText() {
-                            return .ignored
-                        }
-                        if event.modifiers.contains(.shift) {
-                            (NSApp.keyWindow?.firstResponder as? NSTextView)?.insertNewlineIgnoringFieldEditor(nil)
-                        } else if canSend { editor.send() }
-                        return .handled
-                    }
-                    .onSubmit { if canSend { editor.send() } }
-                    .onExitCommand { focused = false }
-                    .onChange(of: focused) { _, value in editor.inputActive = value }
-                    .onDisappear { editor.inputActive = false }
-                    .padding(.vertical, 4)
+                ModelControls(editor: editor)
                 Button("送信", systemImage: "arrow.up") { editor.send() }
                     .labelStyle(.iconOnly).buttonStyle(.borderedProminent).buttonBorderShape(.circle)
                     .disabled(!canSend).help("送信して自動現像（Return）・改行（⇧Return）")
             }
-            .padding(8).padding(.leading, 4)
-            .background(.background, in: .rect(cornerRadius: 15))
-            .overlay(RoundedRectangle(cornerRadius: 15).stroke(focused ? AnyShapeStyle(.tint) : AnyShapeStyle(.separator)))
-        }.padding(.horizontal, 16).padding(.bottom, 12)
-        .task { await chat.restore() }
+        }
+        .padding(8)
+        .background(.background, in: .rect(cornerRadius: 15))
+        .overlay(RoundedRectangle(cornerRadius: 15).stroke(focused ? AnyShapeStyle(.tint) : AnyShapeStyle(.separator)))
     }
 
     @ViewBuilder private func conflict(_ reply: AssistantReply) -> some View {
@@ -180,9 +202,8 @@ private struct ModelControls: View {
     #endif
 
     var body: some View {
-        HStack(spacing: 10) {
-            if let error = editor.modelError {
-                Text(error).foregroundStyle(.secondary)
+        HStack(spacing: 6) {
+            if editor.modelError != nil {
                 Button("再読み込み") { Task { await editor.loadModels() } }
             } else if editor.models.isEmpty {
                 ProgressView()
@@ -194,8 +215,8 @@ private struct ModelControls: View {
                     showingOptions.toggle()
                 } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: "slider.horizontal.3")
-                        Text(model?.name ?? editor.inference.model ?? "モデル").fontWeight(.medium)
+                        Text(model?.name ?? editor.inference.model ?? "モデル")
+                            .fontWeight(.medium).truncationMode(.middle)
                         Text("·").foregroundStyle(.tertiary)
                         // Keep the popover anchor stable as the slider changes the label.
                         ZStack(alignment: .leading) {
@@ -222,11 +243,6 @@ private struct ModelControls: View {
         .frame(maxWidth: .infinity, alignment: .trailing)
         .font(.callout).controlSize(.small)
         .onAppear { Task { await editor.loadModels() } }
-        if !editor.models.isEmpty && editor.resolvedInference == nil {
-            Text(model == nil ? "選択したモデルは利用できません。選び直してください。" :
-                    "このモデルでは選択した推論強度を利用できません。選び直してください。")
-                .font(.caption).foregroundStyle(.secondary)
-        }
     }
 
     private var targetHeight: CGFloat {
