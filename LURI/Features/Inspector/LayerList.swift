@@ -16,7 +16,17 @@ struct LayerList: View {
             ForEach(Array(store.current.layers.enumerated()), id: \.element.id) { i, layer in
                 row(layer, at: i)
             }
+            LayerOptions(editor: editor, layer: store.current.layers[store.index])
+                .id(store.selected)
         }.padding(.top, 4)
+    }
+
+    private var canPaste: Bool {
+        guard let copy = editor.copiedLayer else { return false }
+        if copy.values[.lensProfile] != nil && editor.frame?.alternateLensImage == nil { return false }
+        return copy.values.allSatisfy { key, value in
+            key.accepts(value, unit: key.unit(raw: store.current.isRaw), raw: store.current.isRaw)
+        }
     }
 
     private func row(_ layer: AdjustmentLayer, at i: Int) -> some View {
@@ -31,7 +41,10 @@ struct LayerList: View {
                 HStack {
                     Text(title).fontWeight(selected ? .medium : .regular)
                     Spacer()
-                    if !layer.values.isEmpty {
+                    if !layer.style.masks.isEmpty {
+                        Image(systemName: "circle.lefthalf.filled").help(layer.style.summary)
+                    }
+                    if !layer.isEmpty {
                         Image(systemName: "slider.horizontal.3").imageScale(.small).foregroundStyle(.secondary)
                     }
                 }.contentShape(Rectangle())
@@ -40,8 +53,14 @@ struct LayerList: View {
                 Button("上へ") { editor.edit(.move(layer.id, i - 1)) }.disabled(i == 0)
                 Button("下へ") { editor.edit(.move(layer.id, i + 1)) }.disabled(i + 1 == store.current.layers.count)
                 Divider()
+                Button("複製") { editor.edit(.duplicate(layer.id)) }
+                Button("設定をコピー") { editor.copiedLayer = layer }
+                Button("設定を貼り付け") {
+                    if let copy = editor.copiedLayer { editor.edit(.paste(layer.id, copy)) }
+                }.disabled(!layer.enabled || !canPaste)
+                Divider()
                 Button("レイヤーをリセット") { editor.edit(.reset(layer.id, nil)) }
-                    .disabled(layer.values.isEmpty)
+                    .disabled(layer.isEmpty && layer.style == LayerStyle())
                 Button("削除", role: .destructive) { editor.edit(.delete(layer.id)) }
             } label: { Image(systemName: "ellipsis") }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().controlHover().help("レイヤーの操作")
