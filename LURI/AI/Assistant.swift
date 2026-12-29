@@ -100,7 +100,7 @@ package struct AssistantRequest: Sendable {
         CGImageDestinationAddImage(writer, pixels, [kCGImageDestinationLossyCompressionQuality: 0.88] as CFDictionary)
         guard CGImageDestinationFinalize(writer) else { throw AssistantFailure.image }
         try Task.checkCancellation()
-        let specs: [[String: Any]] = Adjustment.allCases.map { key in
+        let specs: [[String: Any]] = Adjustment.allCases.prefix(10).map { key in
             let range = key.limits(raw: state.isRaw)
             return ["name": key.rawValue, "min": range.lowerBound, "max": range.upperBound,
                     "unit": key.unit(raw: state.isRaw).rawValue]
@@ -133,7 +133,7 @@ package struct AssistantReply: Sendable {
     static var schema: [String: Any] {
         let item: [String: Any] = [
             "type": "object", "additionalProperties": false, "required": ["name", "value", "unit"],
-            "properties": ["name": ["type": "string", "enum": Adjustment.allCases.map(\.rawValue)],
+            "properties": ["name": ["type": "string", "enum": Adjustment.allCases.prefix(10).map(\.rawValue)],
                            "value": ["type": "number"], "unit": ["type": "string", "enum": ["", "EV", "K"]]]
         ]
         return ["type": "object", "additionalProperties": false, "required": ["kind", "message", "changes"],
