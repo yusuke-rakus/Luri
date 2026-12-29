@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import LURICore
 
 struct DevelopInspector: View {
@@ -6,8 +7,29 @@ struct DevelopInspector: View {
     @Environment(Appearance.self) private var appearance
     @Environment(\.colorScheme) private var colorScheme
     @ViewState private var layers = true
-    @ViewState private var light = true
-    @ViewState private var color = true
+    @ViewState private var light = false
+    @ViewState private var color = false
+    @ViewState private var detail = false
+    @ViewState private var mixer = false
+    @ViewState private var curves = false
+    @ViewState private var grading = false
+    @ViewState private var zone = GradeZone.shadow
+    @ViewState private var vignette = false
+    @ViewState private var sharpening = false
+    @ViewState private var denoising = false
+    @ViewState private var lens = false
+    @ViewState private var film = false
+    @ViewState private var band = MixerBand.red
+    @ViewState private var mono = false
+    @ViewState private var calibration = false
+    @ViewState private var glow = false
+    @ViewState private var look = false
+    @ViewState private var geometry = false
+    @ViewState private var readingCube = false
+    @ViewState private var landscape = false
+    @ViewState private var portrait = false
+    @ViewState private var relight = false
+    @ViewState private var atmosphere = false
     @ViewState private var info = false
 
     #if DEBUG
@@ -44,9 +66,61 @@ struct DevelopInspector: View {
                         }
                     }
                     Divider()
-                    adjustments("ライト", Array(Adjustment.allCases.prefix(6)), store, $light)
+                    adjustments("ライト", [.exposure, .contrast, .highlights, .shadows, .whites, .blacks, .midtones, .gamma], store, $light)
                     Divider()
-                    adjustments("カラー", Array(Adjustment.allCases.dropFirst(6).prefix(4)), store, $color)
+                    adjustments("カラー", [.temperature, .tint, .saturation, .vibrance, .hue, .castRemoval], store, $color)
+                    Divider()
+                    adjustments("質感", [.texture, .clarity, .dehaze, .structure, .softness], store, $detail)
+                    Divider()
+                    adjustments("カラーミキサー", band.keys, store, $mixer) {
+                        Picker("対象色", selection: $band) {
+                            ForEach(MixerBand.allCases, id: \.self) { color in
+                                Text(color.rawValue).tag(color)
+                            }
+                        }
+                    }
+                    Divider()
+                    adjustments("トーンカーブ", Adjustment.regions, store, $curves) {
+                        CurveEditor(editor: editor, store: store)
+                    }
+                    Divider()
+                    adjustments("カラーグレーディング", zone.keys + [.gradeBlend, .gradeBalance], store, $grading) {
+                        Picker("領域", selection: $zone) {
+                            ForEach(GradeZone.allCases, id: \.self) { target in
+                                Text(target.rawValue).tag(target)
+                            }
+                        }
+                        GradingWheel(editor: editor, store: store, zone: zone)
+                    }
+                    Divider()
+                    adjustments("ビネット", Adjustment.vignette, store, $vignette)
+                    Divider()
+                    adjustments("フィルム", Adjustment.film, store, $film)
+                    Divider()
+                    adjustments("シャープネス", Adjustment.sharpening, store, $sharpening)
+                    Divider()
+                    adjustments("ノイズ除去", Adjustment.denoising, store, $denoising)
+                    Divider()
+                    adjustments("レンズ補正", Adjustment.lens.filter { $0 != .lensProfile }, store, $lens) {
+                        if editor.frame?.alternateLensImage != nil {
+                            Picker("レンズプロファイル", selection: Binding(
+                                get: { store.current.value(.lensProfile, at: store.index) },
+                                set: { editor.edit(.set(store.selected, .lensProfile, $0, .relative)) }
+                            )) {
+                                Text("指定なし").tag(0.0)
+                                Text("自動補正").tag(1.0)
+                                Text("オフ").tag(-1.0)
+                            }
+                            Text(editor.frame?.metadata.baseline?.lensEnabled == true
+                                 ? "RAW の初期設定はオン" : "RAW の初期設定はオフ")
+                                .font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            Text("対応プロファイルなし・手動補正のみ")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    Divider()
+                    creativeGroups(store)
                     Divider()
                 }
                 if editor.library.selected != nil {
@@ -64,10 +138,77 @@ struct DevelopInspector: View {
         }.background(appearance.resolvedBackgroundColor(for: colorScheme))
     }
 
-    private func adjustments(_ title: String, _ keys: [Adjustment], _ store: EditorStore,
-                             _ expanded: Binding<Bool>) -> some View {
+    @ViewBuilder private func creativeGroups(_ store: EditorStore) -> some View {
+        adjustments("モノクロ", Array(Adjustment.mono.dropFirst()), store, $mono) {
+            Toggle("モノクロ変換", isOn: Binding(
+                get: { store.current.value(.monoMode, at: store.index) == 1 },
+                set: { editor.edit(.set(store.selected, .monoMode, $0 ? 1 : 0, .relative)) }
+            ))
+        }
+        Divider()
+        adjustments("キャリブレーション", Adjustment.calibration, store, $calibration)
+        Divider()
+        adjustments("グロー", Adjustment.glow, store, $glow)
+        Divider()
+        adjustments("LUT・ルック", Array(Adjustment.look.dropFirst()), store, $look) {
+            Picker("LUT", selection: Binding(
+                get: { store.current.value(.lut, at: store.index) },
+                set: { editor.edit(.set(store.selected, .lut, $0, .relative)) }
+            )) {
+                Text("なし").tag(0.0)
+                Text("暖色").tag(1.0)
+                Text("寒色").tag(2.0)
+                if let cube = store.current.layers[store.index].cube {
+                    Text(verbatim: cube.name).tag(3.0)
+                }
+            }
+            Button(readingCube ? "読み込み中…" : ".cube を読み込む…") {
+                importCube(store)
+            }.disabled(readingCube)
+        }
+        Divider()
+        adjustments("ジオメトリ", Adjustment.geometry, store, $geometry)
+        Divider()
+        adjustments("風景", Adjustment.landscape, store, $landscape) {
+            if let frame = editor.frame { DetectionStatus(frame: frame, portrait: false) }
+        }
+        Divider()
+        adjustments("ポートレート", Adjustment.portrait, store, $portrait) {
+            if let frame = editor.frame { DetectionStatus(frame: frame, portrait: true) }
+        }
+        Divider()
+        adjustments("リライト", Adjustment.relight, store, $relight) {
+            Text("奥行きで前景と背景の境界を移動します。").font(.caption).foregroundStyle(.secondary)
+        }
+        Divider()
+        adjustments("大気・光の演出", Adjustment.atmosphere, store, $atmosphere) {
+            Text("光源は変形・クロップ前の左上が原点です。光芒を上げて位置や本数を調整します。").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func importCube(_ store: EditorStore) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: "cube") ?? .data]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let id = store.selected
+        readingCube = true
+        Task {
+            defer { readingCube = false }
+            do {
+                let cube = try await ColorCube.read(url)
+                guard editor.store === store, store.selected == id else { return }
+                editor.edit(.importCube(id, cube))
+            } catch {
+                editor.notice = "LUT を読み込めません。32 MB 以下、各辺2〜65の3D .cube を選んでください。"
+            }
+        }
+    }
+
+    private func adjustments<Header: View>(_ title: String, _ keys: [Adjustment], _ store: EditorStore,
+                             _ expanded: Binding<Bool>, @ViewBuilder header: @escaping () -> Header = { EmptyView() }) -> some View {
         DisclosureGroup(isExpanded: expanded) {
             VStack(spacing: 9) {
+                header()
                 ForEach(keys, id: \.self) { key in
                     AdjustmentControl(editor: editor, store: store, key: key)
                 }
@@ -83,6 +224,35 @@ struct DevelopInspector: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
             }.buttonStyle(.plain)
+        }
+    }
+}
+
+private struct DetectionStatus: View {
+    let frame: Frame
+    let portrait: Bool
+    @ViewState private var missing: [String]?
+
+    #if DEBUG
+    @ObservedObject private var injection = HotReload.shared
+    #endif
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            if let missing {
+                if !missing.isEmpty {
+                    Text("未検出（補正なし） " + missing.joined(separator: "、"))
+                }
+                Text(portrait ? "背景ぼかしには人物の検出が必要です。" : "色と位置から推定します。マスクで範囲を絞れます。")
+            } else {
+                Text("補正範囲を確認中…")
+            }
+        }
+        .font(.caption).foregroundStyle(.secondary)
+        .task(id: frame.analysisID) {
+            missing = nil
+            let result = await frame.missingTargets(portrait: portrait)
+            if !Task.isCancelled { missing = result }
         }
     }
 }
