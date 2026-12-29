@@ -19,7 +19,12 @@ struct LURIApp: App {
     var body: some Scene {
         Window("LURI", id: "editor") {
             EditorView(editor: editor)
-                .onAppear { delegate.editor = editor }
+                .onAppear {
+                    delegate.editor = editor
+                    #if DEBUG
+                    HotReload.shared.start()
+                    #endif
+                }
                 .environment(appearance)
                 .theme(appearance)
                 .onChange(of: appearance.mode, initial: true) { _, mode in

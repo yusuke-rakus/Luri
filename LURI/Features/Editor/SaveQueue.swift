@@ -58,6 +58,17 @@ final class SaveQueue {
         }
     }
 
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // Xcode runs the Swift package executable outside the .app bundle.
+        guard Bundle.main.bundleURL.pathExtension != "app" else { return }
+        NSApp.setActivationPolicy(.regular)
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        guard Bundle.main.bundleURL.pathExtension != "app" else { return }
+        NSApp.activate()
+    }
+
     func application(_ application: NSApplication, open urls: [URL]) {
         // Launch Services can deliver a batch before the editor window appears.
         if let editor { editor.add(urls) }
