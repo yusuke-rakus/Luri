@@ -49,6 +49,15 @@ package struct Metadata: Sendable {
 package struct Frame: Sendable {
     package let image: CGImage
     package let metadata: Metadata
+    package var alternateLensImage: CIImage?
+    let regions: RegionAnalysis
+
+    init(image: CGImage, metadata: Metadata, alternateLensImage: CIImage? = nil) {
+        self.image = image
+        self.metadata = metadata
+        self.alternateLensImage = alternateLensImage
+        regions = RegionAnalysis(CIImage(cgImage: image))
+    }
 }
 
 package enum ImageFailure: LocalizedError {
