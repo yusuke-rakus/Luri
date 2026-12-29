@@ -2,12 +2,6 @@ import SwiftUI
 import AppKit
 import LURICore
 
-extension AppearanceMode {
-    var scheme: ColorScheme? {
-        switch self { case .system: nil; case .light: .light; case .dark: .dark }
-    }
-}
-
 extension ThemeColor {
     var swiftUIColor: Color {
         Color(red: red, green: green, blue: blue)
@@ -74,7 +68,6 @@ private struct ThemeModifier: ViewModifier {
         let accent = appearance.accentColor(for: colorScheme)
         let foreground = appearance.foregroundColor(for: colorScheme)
         content
-            .preferredColorScheme(appearance.mode.scheme)
             .tint(accent)
             .foregroundStyle(foreground ?? .primary)
     }

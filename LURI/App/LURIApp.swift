@@ -1,3 +1,4 @@
+import AppKit
 import LURICore
 import SwiftUI
 
@@ -21,6 +22,14 @@ struct LURIApp: App {
                 .onAppear { delegate.editor = editor }
                 .environment(appearance)
                 .theme(appearance)
+                .onChange(of: appearance.mode, initial: true) { _, mode in
+                    // Clear the AppKit override when returning to the system appearance.
+                    NSApp.appearance = switch mode {
+                    case .system: nil
+                    case .light: NSAppearance(named: .aqua)
+                    case .dark: NSAppearance(named: .darkAqua)
+                    }
+                }
         }
         .defaultSize(width: 1280, height: 800)
         .commands {
