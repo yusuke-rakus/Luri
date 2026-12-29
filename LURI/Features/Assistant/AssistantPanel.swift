@@ -101,7 +101,7 @@ struct AssistantPanel: View {
                 .onChange(of: chat.proposal != nil) { proxy.scrollTo("bottom") }
             }
             if !editor.disclosed {
-                Text("送信時に指示・縮小画像・添付した参考画像・有効な補正値・必要な明るさの集計を Codex 経由で OpenAI に送ります。新しいスレッドには直近3往復まで添えます。自動現像は最大\(editor.agentLimit)回送信して結果を適用します。")
+                Text("送信時に指示・縮小画像・添付した参考画像・有効な補正値・マスクとクロップの設定・必要な明るさの集計を Codex 経由で OpenAI に送ります。新しいスレッドには直近3往復まで添えます。自動現像は最大\(editor.agentLimit)回送信して結果を適用します。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             if let modelIssue {
@@ -164,13 +164,13 @@ struct AssistantPanel: View {
             VStack(alignment: .leading) {
                 Text("現在の設定").foregroundStyle(.secondary)
                 ForEach(Array(store.current.layers.enumerated()), id: \.element.id) { index, layer in
-                    let values = Conversation.summary(layer.values, raw: store.current.isRaw)
+                    let values = Conversation.summary(layer.values, curves: layer.curves, style: layer.style, raw: store.current.isRaw)
                     Text("\(index + 1)　\(layer.enabled ? (values.isEmpty ? "補正なし" : values) : "無効")")
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
             VStack(alignment: .leading) {
                 Text("追加の提案").foregroundStyle(.secondary)
-                Text(Conversation.summary(reply.changes, raw: store.current.isRaw))
+                Text(Conversation.summary(reply.changes, curves: reply.curves, style: reply.style, raw: store.current.isRaw))
             }.frame(maxWidth: .infinity, alignment: .leading)
         }
         HStack {

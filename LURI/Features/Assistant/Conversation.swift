@@ -141,7 +141,8 @@ final class Conversation {
                 }
             }
             do {
-                var agent = DevelopmentAgent(original: state, limit: agentLimit)
+                var agent = DevelopmentAgent(original: state, limit: agentLimit,
+                                             supportsProfile: editor?.frame?.alternateLensImage != nil)
                 let analyzer = Analyzer()
                 while true {
                     try Task.checkCancellation()
@@ -170,10 +171,10 @@ final class Conversation {
                     guard let editor, editor.store === store, token == requestID, !Task.isCancelled else { return }
                     timer?.mark("ai.result")
                     guard let reply = try agent.evaluate(response) else { continue }
-                    if reply.changes.isEmpty {
+                    if reply.isEmpty {
                         record(reply.message, role: .assistant)
                     } else if store.dragging || store.current.revision != state.revision {
-                        record(reply.message + "\n提案： " + Self.summary(reply.changes, raw: state.isRaw), role: .assistant)
+                        record(reply.message + "\n提案： " + Self.summary(reply.changes, curves: reply.curves, style: reply.style, raw: state.isRaw), role: .assistant)
                         proposal = reply
                     } else {
                         apply(reply, editor: editor, store: store, timer: timer)
@@ -196,13 +197,13 @@ final class Conversation {
     func apply(_ reply: AssistantReply, editor: Editor, store: EditorStore, timer: QualityMetrics.Timer? = nil) {
         guard editor.store === store, !store.dragging else { return }
         let before = store.current.revision
-        editor.edit(.addAI(reply.changes), aiTimer: timer)
+        editor.edit(.addAI(reply.changes, curves: reply.curves, style: reply.style), aiTimer: timer)
         guard store.current.revision != before else { return }
         let wasProposal = proposal != nil
         proposal = nil
         let layer = store.selected
         highlighted = layer
-        let summary = Self.summary(reply.changes, raw: store.current.isRaw) + " を追加"
+        let summary = Self.summary(reply.changes, curves: reply.curves, style: reply.style, raw: store.current.isRaw) + " を追加"
         record(wasProposal ? summary : reply.message + "\n" + summary,
                role: wasProposal ? .notice : .assistant, layer: layer)
         Task {
@@ -211,13 +212,18 @@ final class Conversation {
         }
     }
 
-    static func summary(_ values: [Adjustment: Double], raw: Bool) -> String {
-        Adjustment.allCases.compactMap { key -> String? in
+    static func summary(_ values: [Adjustment: Double], curves: Curves = [:], style: LayerStyle = .init(), raw: Bool) -> String {
+        let numbers = Adjustment.allCases.compactMap { key -> String? in
             guard let value = values[key] else { return nil }
             let unit = key.unit(raw: raw)
-            let sign = value > 0 && unit != .kelvin ? "+" : ""
+            let sign = value > 0 && key.limits(raw: raw).lowerBound < 0 ? "+" : ""
             let suffix = unit == .relative ? "" : " " + unit.rawValue
             return key.rawValue + " " + sign + value.formatted() + suffix
-        }.joined(separator: "、")
+        }
+        let lines = CurveChannel.allCases.compactMap { channel -> String? in
+            guard let points = curves[channel] else { return nil }
+            return channel.name + " " + points.map { "\($0.x)→\($0.y)" }.joined(separator: " ")
+        }
+        return (numbers + lines + [style.summary]).filter { !$0.isEmpty }.joined(separator: "、")
     }
 }

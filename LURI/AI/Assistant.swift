@@ -100,13 +100,34 @@ package struct AssistantRequest: Sendable {
         CGImageDestinationAddImage(writer, pixels, [kCGImageDestinationLossyCompressionQuality: 0.88] as CFDictionary)
         guard CGImageDestinationFinalize(writer) else { throw AssistantFailure.image }
         try Task.checkCancellation()
-        let specs: [[String: Any]] = Adjustment.allCases.prefix(10).map { key in
+        var specs: [[String: Any]] = Adjustment.allCases.filter { $0 != .lensProfile || agent.supportsProfile }.map { key in
             let range = key.limits(raw: state.isRaw)
-            return ["name": key.rawValue, "min": range.lowerBound, "max": range.upperBound,
+            return ["name": key.rawValue, "default": key == .temperature ? state.initialKelvin ?? 0 : key.defaultValue,
+                    "integerOnly": !key.isOriginal && key != .rotation, "min": range.lowerBound, "max": key == .lut && state.availableCube == nil ? 2 : range.upperBound,
                     "unit": key.unit(raw: state.isRaw).rawValue]
         }
-        let layers = state.layers.filter(\.enabled).map { layer in
-            Dictionary(uniqueKeysWithValues: layer.values.map { ($0.key.rawValue, $0.value) })
+        for channel in CurveChannel.allCases {
+            specs.append(["name": channel.name, "unit": "%", "maxPoints": CurvePoint.limit,
+                          "value": "整数の{x,y}配列。xは1〜99で昇順、yは0〜100。両端(0,0),(100,100)は自動"])
+        }
+        var maskSpec: [String: Any] = ["name": "マスク", "unit": "", "kinds": MaskKind.allCases.map(\.rawValue)]
+        if let crop = state.crop {
+            maskSpec["visibleXYWH"] = [Double(crop.x)/crop.source.width, Double(crop.y)/crop.source.height,
+                                       crop.size.width/crop.source.width, crop.size.height/crop.source.height].map { $0 * 100 }
+        }
+        specs.append(maskSpec)
+        specs.append(["name": "不透明度", "min": 0, "max": 100, "default": 100, "unit": "%"])
+        specs.append(["name": "描画モード", "values": LayerBlend.allCases.map(\.rawValue), "unit": ""])
+        let layers = try state.layers.filter(\.enabled).map { layer in
+            var entries: [String: Any] = [:]
+            for (key, value) in layer.values { entries[key.rawValue] = value }
+            for (channel, points) in layer.curves { entries[channel.name] = points.map { ["x": $0.x, "y": $0.y] } }
+            if !layer.style.global {
+                entries["マスク"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(layer.style.masks.map(MaskProposal.init)))
+                entries["不透明度"] = layer.style.opacity
+                entries["描画モード"] = layer.style.blend.rawValue
+            }
+            return entries
         }
         var payload: [String: Any] = [
             "instruction": instruction, "layers": layers, "parameters": specs,
@@ -130,11 +151,23 @@ package struct AssistantReply: Sendable {
     package let message: String
     package let changes: [Adjustment: Double]
 
+    package var style = LayerStyle()
+    package var curves: Curves = [:]
+    package var isEmpty: Bool { changes.isEmpty && curves.isEmpty }
+
     static var schema: [String: Any] {
+        let point: [String: Any] = [
+            "type": "object", "additionalProperties": false, "required": ["x", "y"],
+            "properties": ["x": ["type": "integer"], "y": ["type": "integer"]]
+        ]
+        let names = Adjustment.allCases.map(\.rawValue) + CurveChannel.allCases.map(\.name) + ["マスク", "不透明度", "描画モード"]
+        let valueTypes: [[String: Any]] = [["type": "number"], ["type": "array", "items": point],
+            MaskProposal.schema, ["type": "string", "enum": LayerBlend.allCases.map(\.rawValue)]]
         let item: [String: Any] = [
             "type": "object", "additionalProperties": false, "required": ["name", "value", "unit"],
-            "properties": ["name": ["type": "string", "enum": Adjustment.allCases.prefix(10).map(\.rawValue)],
-                           "value": ["type": "number"], "unit": ["type": "string", "enum": ["", "EV", "K"]]]
+            "properties": ["name": ["type": "string", "enum": names],
+                           "value": ["anyOf": valueTypes],
+                           "unit": ["type": "string", "enum": ["", "EV", "K", "°", "%", "px", "本"]]]
         ]
         return ["type": "object", "additionalProperties": false, "required": ["kind", "message", "changes"],
                 "properties": ["kind": ["type": "string", "enum": ["edit", "explanation", "question"]],
@@ -148,14 +181,52 @@ package struct AssistantReply: Sendable {
               let entries = obj["changes"] as? [[String: Any]], kind == .edit || entries.isEmpty
         else { throw AssistantFailure.invalid }
         var changes: [Adjustment: Double] = [:]
+        var curves: Curves = [:]
+        var style = LayerStyle()
+        var seen = Set<String>()
         for entry in entries {
-            guard entry.count == 3, let name = entry["name"] as? String, let key = Adjustment(rawValue: name),
-                  changes[key] == nil, let unitName = entry["unit"] as? String,
+            guard entry.count == 3, let name = entry["name"] as? String, let unitName = entry["unit"] as? String
+            else { throw AssistantFailure.invalid }
+            guard name == "マスク" || seen.insert(name).inserted else { throw AssistantFailure.invalid }
+            if name == "マスク" {
+                guard unitName.isEmpty, style.masks.count < 64,
+                      let object = entry["value"] as? [String: Any], object.count == 5,
+                      let data = try? JSONSerialization.data(withJSONObject: object),
+                      let mask = try? JSONDecoder().decode(MaskProposal.self, from: data)
+                else { throw AssistantFailure.invalid }
+                style.masks.append(try mask.validated())
+                continue
+            }
+            if name == "不透明度" {
+                guard unitName == "%", let value = entry["value"] as? NSNumber,
+                      CFGetTypeID(value) != CFBooleanGetTypeID(), (0...100).contains(value.doubleValue)
+                else { throw AssistantFailure.invalid }
+                style.opacity = value.doubleValue
+                continue
+            }
+            if name == "描画モード" {
+                guard unitName.isEmpty, let value = entry["value"] as? String, let mode = LayerBlend(rawValue: value)
+                else { throw AssistantFailure.invalid }
+                style.blend = mode
+                continue
+            }
+            if let channel = CurveChannel.allCases.first(where: { $0.name == name }) {
+                guard curves[channel] == nil, unitName == "%", let rows = entry["value"] as? [[String: Any]],
+                      !rows.isEmpty, rows.count <= CurvePoint.limit, rows.allSatisfy({ $0.count == 2 }),
+                      let data = try? JSONSerialization.data(withJSONObject: rows),
+                      let points = try? JSONDecoder().decode([CurvePoint].self, from: data),
+                      CurvePoint.valid(points) else { throw AssistantFailure.invalid }
+                curves[channel] = points
+                continue
+            }
+            guard let key = Adjustment(rawValue: name), changes[key] == nil,
                   let unit = Adjustment.Unit(rawValue: unitName), let number = entry["value"] as? NSNumber,
                   CFGetTypeID(number) != CFBooleanGetTypeID(),
                   key.accepts(number.doubleValue, unit: unit, raw: raw) else { throw AssistantFailure.invalid }
             changes[key] = number.doubleValue
         }
-        return Self(kind: kind, message: message, changes: changes.filter { $0.value != 0 })
+        let values = changes.filter { $0.value != $0.key.defaultValue }
+        guard style.global || !values.isEmpty || !curves.isEmpty else { throw AssistantFailure.invalid }
+        return Self(kind: kind, message: message, changes: values, style: style, curves: curves)
     }
 }
