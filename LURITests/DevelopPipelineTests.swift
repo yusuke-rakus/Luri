@@ -7,11 +7,16 @@ func patch(_ level: CGFloat) -> CIImage {
         .cropped(to: CGRect(x: 0, y: 0, width: 16, height: 16))
 }
 
-func sample(_ image: CIImage) -> [Float] {
-    var result = [Float](repeating: 0, count: 4)
-    Imaging.context.render(image, toBitmap: &result, rowBytes: 16,
-                           bounds: CGRect(x: 4, y: 4, width: 1, height: 1), format: .RGBAf, colorSpace: Imaging.linear)
-    return result
+func pixels(_ image: CIImage, x: Int, y: Int, count: Int = 1) -> [Float] {
+    var data = [Float](repeating: 0, count: count * 4)
+    Imaging.context.render(image, toBitmap: &data, rowBytes: count * 16,
+                           bounds: CGRect(x: x, y: y, width: count, height: 1),
+                           format: .RGBAf, colorSpace: Imaging.linear)
+    return data
+}
+
+func sample(_ image: CIImage, _ x: Int = 4, _ y: Int = 4) -> [Float] {
+    pixels(image, x: x, y: y)
 }
 
 @Test func sequentialRendering() {
@@ -31,7 +36,10 @@ func sample(_ image: CIImage) -> [Float] {
 }
 
 @Test func controlsAffectPixels() {
-    for key in Adjustment.allCases.prefix(10) {
+    // Spatial and dependent controls use dedicated fixtures, including CreativeTests.
+    let separate = MixerBand.allCases.flatMap(\.keys) + Adjustment.regions + [.texture, .structure, .clarity, .softness]
+    for key in Adjustment.allCases where !separate.contains(key) && !Adjustment.finishing.contains(key)
+        && !Adjustment.opticsAndDetail.contains(key) && !Adjustment.creative.contains(key) && !Adjustment.sceneControls.contains(key) {
         let input = patch(key == .blacks || key == .shadows ? 0.055 : 0.8)
         var pipeline = DevelopPipeline(input)
         let result = sample(pipeline.render([AdjustmentLayer(values: [key: key == .exposure ? 1 : 50])]))
@@ -73,4 +81,53 @@ func realWhiteBalance() throws {
     #expect(value(0.16, .shadows) > value(0.16, .blacks))
     #expect(value(0.5, .highlights) > value(0.5, .whites))
     #expect(value(1, .whites) > 1)
+}
+
+@Test func inactiveLayersDoNotTriggerRendering() {
+    var layer = AdjustmentLayer(values: [.faceLight: 40])
+    layer.style.opacity = 0
+    let state = Development(initialKelvin: nil, layers: [layer])
+    #expect(!state.adjusted)
+    #expect(state.hasSameRendering(as: Development(initialKelvin: nil, layers: [])))
+    #expect(!layer.needsAnalysis)
+    #expect(state.requiredPipelineVersion == 7)
+    layer.style.opacity = 1
+    #expect(layer.needsAnalysis)
+    layer.enabled = false
+    #expect(!layer.needsAnalysis)
+}
+
+@Test func thumbnailAnalysisRequirements() {
+    var layer = AdjustmentLayer(values: [.golden: 40, .rays: 30, .fog: 10, .airDepth: 0])
+    #expect(!layer.needsAnalysis)
+    layer.values[.airDepth] = nil
+    #expect(layer.needsAnalysis)
+    layer.values = [.splitDepth: 20, .boundary: 10]
+    #expect(!layer.needsAnalysis)
+    layer.style.masks = [LayerMask(.subject)]
+    #expect(layer.needsAnalysis)
+}
+
+@Test func cachedCurveAndCropMatchFreshRendering() {
+    let input = patch(0.4)
+    var pipeline = DevelopPipeline(input)
+    let crop = CropRect(source: input.extent.size, rect: CGRect(x: 0, y: 0, width: 8, height: 8))
+    var layer = AdjustmentLayer(values: [.exposure: 0.1], curves: [.red: [CurvePoint(50, 60)]])
+    let first = pipeline.render([layer])
+    let cropped = pipeline.render([layer], crop: crop)
+    #expect(first === cropped)
+    func compare(_ layer: AdjustmentLayer) {
+        var fresh = DevelopPipeline(input)
+        let cached = sample(pipeline.render([layer], crop: crop))
+        #expect(cached == sample(fresh.render([layer], crop: crop)))
+    }
+    layer.values[.exposure] = 0.2
+    compare(layer)
+    layer.values[.curveLights] = 40
+    compare(layer)
+    layer.curves[.red] = [CurvePoint(50, 25)]
+    compare(layer)
+    layer.curves = [:]
+    layer.values[.curveLights] = nil
+    compare(layer)
 }

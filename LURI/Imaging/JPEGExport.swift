@@ -46,9 +46,10 @@ package struct JPEGExport: Sendable {
         let timer = QualityMetrics.Timer()
         try validate()
         let frame = try Imaging.decode(photo.url)
-        var pipeline = DevelopPipeline(CIImage(cgImage: frame.image), baseline: frame.metadata.baseline)
+        var pipeline = DevelopPipeline(CIImage(cgImage: frame.image), baseline: frame.metadata.baseline,
+                                alternate: frame.alternateLensImage)
         if let crop = state.crop, crop.source != frame.metadata.size { throw EditFileError.incompatible }
-        let output = pipeline.render(state.layers).applyingCrop(state.crop)
+        let output = pipeline.render(state.layers, crop: state.crop).applyingCrop(state.crop)
         try Task.checkCancellation()
         guard let image = Imaging.context.createCGImage(output, from: output.extent, format: .RGBA8,
                                                          colorSpace: Imaging.sRGB, deferred: false) else { throw Failure.encode }

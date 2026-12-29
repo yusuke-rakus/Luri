@@ -7,8 +7,10 @@ package struct RawBaseline: Sendable {
     package let temperature, tint, exposure, boost, localTone: Double
 
     package let version: String
+    package let lensEnabled: Bool
 
     init(_ filter: CIRAWFilter) {
+        lensEnabled = filter.isLensCorrectionEnabled
         version = filter.decoderVersion.rawValue
         temperature = Double(filter.neutralTemperature)
         tint = Double(filter.neutralTint)
@@ -58,6 +60,19 @@ package struct Frame: Sendable {
         self.alternateLensImage = alternateLensImage
         regions = RegionAnalysis(CIImage(cgImage: image))
     }
+}
+
+// Capture the other RAW recipe lazily. Keep the original decode for comparison and old edits.
+private func alternateLensImage(_ filter: CIRAWFilter, matching bounds: CGRect) -> CIImage? {
+    guard filter.isLensCorrectionSupported else { return nil }
+    let enabled = filter.isLensCorrectionEnabled
+    filter.isLensCorrectionEnabled = !enabled
+    defer { filter.isLensCorrectionEnabled = enabled }
+    guard filter.isLensCorrectionEnabled != enabled, let image = filter.outputImage,
+          !image.extent.isEmpty else { return nil }
+    return image.transformed(by: .init(translationX: -image.extent.minX, y: -image.extent.minY))
+        .transformed(by: .init(scaleX: bounds.width / image.extent.width, y: bounds.height / image.extent.height))
+        .cropped(to: CGRect(origin: .zero, size: bounds.size))
 }
 
 package enum ImageFailure: LocalizedError {
@@ -138,6 +153,7 @@ package enum Imaging {
             return Frame(image: image, metadata: info)
         }
         let input: CIImage
+        var alternate: CIImage?
         if info.isRaw {
             guard let filter = CIRAWFilter(imageURL: url) else { throw ImageFailure.raw }
             filter.scaleFactor = rawScale
@@ -147,6 +163,7 @@ package enum Imaging {
             info.baseline = RawBaseline(filter)
             if rawScale == 1 { info.size = output.extent.size }
             input = output
+            alternate = alternateLensImage(filter, matching: output.extent)
         } else {
             let options: [CFString: Any] = [
                 kCGImageSourceDecodeRequest: kCGImageSourceDecodeToSDR,
@@ -163,7 +180,7 @@ package enum Imaging {
                                                 deferred: false) else {
             throw info.isRaw ? ImageFailure.raw : ImageFailure.unreadable
         }
-        return Frame(image: image, metadata: info)
+        return Frame(image: image, metadata: info, alternateLensImage: alternate)
     }
 }
 
@@ -211,21 +228,30 @@ package actor Thumbnails {
             guard let edits = adjusted else { return try Imaging.thumbnail(photo.url, edge: edge) }
             let source: CIImage
             var baseline: RawBaseline?
-            let decodeEdge = edits.crop.map {
+            var alternate: CIImage?
+            let analyze = edits.layers.contains(where: \.needsAnalysis)
+            let cropEdge = edits.crop.map {
                 Int(ceil(Double(edge) * Double(max($0.sourceWidth, $0.sourceHeight)) / Double(max($0.width, $0.height))))
             } ?? edge
+            // Tiny sidebar thumbnails do not contain enough detail for Vision.
+            let decodeEdge = analyze ? max(1024, cropEdge) : cropEdge
             if edits.isRaw {
                 guard let raw = CIRAWFilter(imageURL: photo.url) else { throw ImageFailure.raw }
                 raw.scaleFactor = min(1, Float(CGFloat(decodeEdge) / max(1, raw.nativeSize.width, raw.nativeSize.height)))
                 guard let image = raw.outputImage else { throw ImageFailure.raw }
                 baseline = RawBaseline(raw)
                 source = image
+                alternate = alternateLensImage(raw, matching: image.extent)
             } else {
                 source = CIImage(cgImage: try Imaging.thumbnail(photo.url, edge: decodeEdge))
             }
             try Task.checkCancellation()
-            var pipeline = DevelopPipeline(source, baseline: baseline)
-            let output = pipeline.render(edits.layers).applyingCrop(edits.crop)
+            var pipeline = DevelopPipeline(source, baseline: baseline, alternate: alternate)
+            var output = pipeline.render(edits.layers, crop: edits.crop).applyingCrop(edits.crop)
+            if analyze {
+                let scale = min(1, CGFloat(edge) / max(output.extent.width, output.extent.height))
+                output = output.transformed(by: .init(scaleX: scale, y: scale), highQualityDownsample: true)
+            }
             guard let cg = Imaging.context.createCGImage(output, from: output.extent,
                 format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.displayP3)!, deferred: false)
             else { throw ImageFailure.unreadable }

@@ -37,27 +37,66 @@ private struct StoredLayer: Codable {
     let id: UUID
     let source: AdjustmentLayer.Source
     let enabled: Bool
+    let curves: [String: [CurvePoint]]?
+    let style: LayerStyle?
+    let cube: ColorCube?
     let adjustments: [String: Double]
 
     init(_ layer: AdjustmentLayer) {
+        cube = layer.cube
+        style = layer.style.global ? nil : layer.style
         id = layer.id
         source = layer.source
         enabled = layer.enabled
+        curves = layer.curves.isEmpty ? nil : Dictionary(uniqueKeysWithValues: layer.curves.map { ($0.key.rawValue, $0.value) })
         adjustments = Dictionary(uniqueKeysWithValues: layer.values.map { ($0.key.storageKey, $0.value) })
     }
 
     func restore(raw: Bool) throws -> AdjustmentLayer {
         var values: [Adjustment: Double] = [:]
         for (name, value) in adjustments {
-            guard let key = Adjustment.allCases.first(where: { $0.storageKey == name }),
-                  value.isFinite, key.limits(raw: raw).contains(value) else { throw EditFileError.incompatible }
+            guard let key = Adjustment.byStorageKey[name] else { throw EditFileError.incompatible }
             values[key] = value
         }
-        return AdjustmentLayer(id: id, source: source, enabled: enabled, values: values)
+        var restored: Curves = [:]
+        for (name, points) in curves ?? [:] {
+            guard let channel = CurveChannel(rawValue: name)
+            else { throw EditFileError.incompatible }
+            restored[channel] = points
+        }
+        let layer = AdjustmentLayer(id: id, source: source, enabled: enabled, values: values,
+                                    curves: restored, style: style ?? .init(), cube: cube)
+        guard layer.isValid(raw: raw) else { throw EditFileError.incompatible }
+        return layer
+    }
+}
+
+extension Development {
+    var requiredPipelineVersion: Int {
+        var version = 1
+        for layer in layers {
+            if !layer.style.global { version = max(version, 5) }
+            if !layer.curves.isEmpty { version = max(version, 2) }
+            for key in layer.values.keys {
+                version = max(version, key.requiredVersion)
+                if version == 7 { return version }
+            }
+        }
+        return version
     }
 }
 
 private extension Adjustment {
+    static let byStorageKey = Dictionary(uniqueKeysWithValues: allCases.map { ($0.storageKey, $0) })
+
+    var requiredVersion: Int {
+        if Self.sceneControls.contains(self) { return 7 }
+        if Self.creative.contains(self) { return 6 }
+        if Self.opticsAndDetail.contains(self) { return 4 }
+        if Self.finishing.contains(self) { return 3 }
+        return isOriginal ? 1 : 2
+    }
+
     var storageKey: String {
         switch self {
         case .exposure: "exposure"
@@ -240,10 +279,14 @@ private struct EditDocument: Codable {
             guard formatVersion == 2, crop.valid, crop.selection != nil,
                   try Imaging.orientedSize(url, raw: baseline != nil) == crop.source else { throw EditFileError.incompatible }
         } else if formatVersion != 1 { throw EditFileError.incompatible }
-        guard pipelineVersion == 1, decoderVersion == baseline?.version,
+        guard (1...7).contains(pipelineVersion),
+              pipelineVersion >= 5 || layers.allSatisfy({ $0.style == nil }), decoderVersion == baseline?.version,
               !layers.isEmpty, Set(layers.map(\.id)).count == layers.count else { throw EditFileError.incompatible }
-        return Development(initialKelvin: baseline?.temperature,
-                           layers: try layers.map { try $0.restore(raw: baseline != nil) }, crop: crop, revision: 1)
+        let restored = try layers.map { try $0.restore(raw: baseline != nil) }
+        guard pipelineVersion >= 7 || restored.allSatisfy({ Adjustment.sceneControls.isDisjoint(with: $0.values.keys) }),
+              pipelineVersion >= 6 || restored.allSatisfy({ Adjustment.creative.isDisjoint(with: $0.values.keys) })
+        else { throw EditFileError.incompatible }
+        return Development(initialKelvin: baseline?.temperature, layers: restored, crop: crop, revision: 1)
     }
 }
 
@@ -325,7 +368,9 @@ package actor EditRepository {
             guard fingerprint == nil, existing.original == original else { throw EditFileError.changed }
             _ = try existing.restore(baseline, url: photo.url)
         }
-        let document = EditDocument(formatVersion: state.crop == nil ? 1 : 2, pipelineVersion: 1, decoderVersion: baseline?.version,
+        let document = EditDocument(formatVersion: state.crop == nil ? 1 : 2,
+                                    pipelineVersion: state.requiredPipelineVersion,
+                                    decoderVersion: baseline?.version,
                                     original: original, path: photo.url.path,
                                     digest: try existing?.digest ?? fingerprint ?? digest(photo.url), updated: Date(),
                                     layers: state.layers.map(StoredLayer.init), crop: state.crop)
