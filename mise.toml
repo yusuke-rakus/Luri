@@ -17,3 +17,7 @@ run = "bash scripts/bundle.sh install"
 [tasks.start]
 description = "インストール済みの LURI を起動"
 run = 'bash scripts/bundle.sh start'
+
+[tasks.ui-test]
+description = "分離した開発版で XCUITest を実行"
+run = "mkdir -p .build && exec lockf -k .build/luri-ui-test.lock bash scripts/ui-test.sh"

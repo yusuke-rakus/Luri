@@ -23,11 +23,20 @@ mise run dev
 | --- | --- |
 | `mise run dev` | 開発版を起動し、ファイルの変更で再ビルド・再起動 |
 | `mise run build` | 開発版を `.build/LURI.app` に作成 |
+| `mise run ui-test` | 開発版の画面操作を XCUITest で検証（Xcode が必要） |
 | `mise run check` | 機能テスト、スクリプトの構文と型の確認、開発版のビルドと署名検証 |
 
 `mise run dev` はアプリのソース・リソース、`Package.swift`、バンドル作成スクリプトを監視します。ビルドが成功すると、起動中の開発版を通常終了してから最新版をバックグラウンドで起動します。ビルドに失敗した場合は、起動中のアプリを開いたまま次の変更を待ちます。ターミナルで `Ctrl+C` を押すと監視が止まります。
 
 実写 RAW のテストは `LURI_TEST_ARW=/path/to/photo.ARW mise run check` で追加できます。非対応 RAW からの復帰は、現像できない実写を `LURI_TEST_UNSUPPORTED_RAW=/path/to/photo.X3F` に指定します。指定のないテストはスキップします。
+
+### UI テスト
+
+Xcode 本体を選択した Mac のデスクトップで `mise run ui-test` を実行します。初回は macOS がテスト操作や画面収録の許可を求める場合があります。ウインドウ画像を残すにはメイン画面で実行してください。Xcode の録画には他のウインドウも映る場合があります。不要なウインドウを隠し、テスト中はマウスとキーボードの操作を控えてください。
+
+[UI テスト](UITests/InspectorTests.swift)はアプリアイコンから作った JPEG をテスト専用の開発版で開きます。実行ごとに専用のアプリ識別子を使い、通常の開発版やインストール版の写真・履歴と分離します。Swift Testing を使う `mise run check` とは別に実行します。
+
+実行結果は `.build/ui-tests/run.*/` に残ります。ログに表示されたフォルダで `Results.xcresult`、`attachments/` の画像と Xcode が収録した動画（MP4）を確認できます。テスト用アプリ・画像・編集履歴を含むため、不要になった実行フォルダは削除できます。
 
 ### 描画・書き出し・AI の計測
 
