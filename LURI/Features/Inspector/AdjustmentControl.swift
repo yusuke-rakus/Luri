@@ -1,6 +1,18 @@
 import SwiftUI
 import LURICore
 
+struct EditedAdjustmentStyle: ViewModifier {
+    @Environment(Appearance.self) private var appearance
+    @Environment(\.colorScheme) private var colorScheme
+    let changed: Bool
+
+    func body(content: Content) -> some View {
+        let foreground = appearance.foregroundColor(for: colorScheme) ?? .primary
+        let edited = foreground.mix(with: appearance.accentColor(for: colorScheme), by: 0.4)
+        content.foregroundStyle(changed ? edited : Color.secondary)
+    }
+}
+
 struct AdjustmentControl: View {
     let editor: Editor
     let store: EditorStore
@@ -66,7 +78,8 @@ struct AdjustmentControl: View {
                         editing = true
                     }
                     .buttonStyle(.plain)
-                    .foregroundStyle(changed ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+                    .modifier(EditedAdjustmentStyle(changed: changed))
+                    .accessibilityValue(changed ? "編集済み" : "")
                     .accessibilityLabel("\(key.rawValue) \(formatted) を入力")
                     .help("数値を入力")
                 }

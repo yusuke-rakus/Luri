@@ -99,16 +99,17 @@ struct DevelopInspector: View {
     }
 
     @ViewBuilder private func adjustmentSections(_ store: EditorStore) -> some View {
+        let layer = store.current.layers[store.index]
         adjustmentSection("基本補正") {
             adjustments("ライト", [.exposure, .contrast, .highlights, .shadows, .whites, .blacks, .midtones, .gamma], store, $light)
             adjustments("カラー", [.temperature, .tint, .saturation, .vibrance, .hue, .castRemoval], store, $color)
             adjustments("質感", [.texture, .clarity, .dehaze, .structure, .softness], store, $detail)
         }
         adjustmentSection("色調・トーン") {
-            adjustments("トーンカーブ", Adjustment.regions, store, $curves) {
+            adjustments("トーンカーブ", Adjustment.regions, store, $curves, extraEdit: !layer.curves.isEmpty) {
                 CurveEditor(editor: editor, store: store)
             }
-            adjustments("カラーミキサー", mixerComponent.keys, store, $mixer) {
+            adjustments("カラーミキサー", mixerComponent.keys, store, $mixer, categoryKeys: MixerComponent.allCases.flatMap(\.keys)) {
                 Picker("調整項目", selection: $mixerComponent) {
                     ForEach(MixerComponent.allCases, id: \.self) { component in
                         Text(component.title).tag(component)
@@ -116,7 +117,7 @@ struct DevelopInspector: View {
                 }
                 .labelsHidden().pickerStyle(.segmented)
             }
-            adjustments("カラーグレーディング", zone.keys + [.gradeBlend, .gradeBalance], store, $grading) {
+            adjustments("カラーグレーディング", zone.keys + [.gradeBlend, .gradeBalance], store, $grading, categoryKeys: GradeZone.allCases.flatMap(\.keys) + [.gradeBlend, .gradeBalance]) {
                 Picker("領域", selection: $zone) {
                     ForEach(GradeZone.allCases, id: \.self) { target in
                         Text(target.rawValue).tag(target)
@@ -129,7 +130,7 @@ struct DevelopInspector: View {
         adjustmentSection("ディテール・補正") {
             adjustments("シャープネス", Adjustment.sharpening, store, $sharpening)
             adjustments("ノイズ除去", Adjustment.denoising, store, $denoising)
-            adjustments("レンズ補正", Adjustment.lens.filter { $0 != .lensProfile }, store, $lens) {
+            adjustments("レンズ補正", Adjustment.lens.filter { $0 != .lensProfile }, store, $lens, categoryKeys: Adjustment.lens) {
                 if editor.frame?.alternateLensImage != nil {
                     Picker("レンズプロファイル", selection: Binding(
                         get: { store.current.value(.lensProfile, at: store.index) },
@@ -167,7 +168,7 @@ struct DevelopInspector: View {
             adjustments("グロー", Adjustment.glow, store, $glow)
         }
         adjustmentSection("スタイル・効果") {
-            adjustments("LUT・ルック", Array(Adjustment.look.dropFirst()), store, $look) {
+            adjustments("LUT・ルック", Array(Adjustment.look.dropFirst()), store, $look, categoryKeys: Adjustment.look, extraEdit: layer.cube != nil) {
                 Picker("LUT", selection: Binding(
                     get: { store.current.value(.lut, at: store.index) },
                     set: { editor.edit(.set(store.selected, .lut, $0, .relative)) }
@@ -183,7 +184,7 @@ struct DevelopInspector: View {
                     importCube(store)
                 }.disabled(readingCube)
             }
-            adjustments("モノクロ", Array(Adjustment.mono.dropFirst()), store, $mono) {
+            adjustments("モノクロ", Array(Adjustment.mono.dropFirst()), store, $mono, categoryKeys: Adjustment.mono) {
                 Toggle("モノクロ変換", isOn: Binding(
                     get: { store.current.value(.monoMode, at: store.index) == 1 },
                     set: { editor.edit(.set(store.selected, .monoMode, $0 ? 1 : 0, .relative)) }
@@ -213,8 +214,12 @@ struct DevelopInspector: View {
     }
 
     private func adjustments<Header: View>(_ title: String, _ keys: [Adjustment], _ store: EditorStore,
-                             _ expanded: Binding<Bool>, @ViewBuilder header: @escaping () -> Header = { EmptyView() }) -> some View {
-        DisclosureGroup(isExpanded: expanded) {
+                             _ expanded: Binding<Bool>, categoryKeys: [Adjustment]? = nil, extraEdit: Bool = false,
+                             @ViewBuilder header: @escaping () -> Header = { EmptyView() }) -> some View {
+        let layer = store.current.layers[store.index]
+        let edited = extraEdit || (categoryKeys ?? keys).contains { layer.values[$0] != nil }
+        let showDot = edited && !expanded.wrappedValue
+        return DisclosureGroup(isExpanded: expanded) {
             VStack(spacing: 9) {
                 header()
                 ForEach(keys, id: \.self) { key in
@@ -228,10 +233,19 @@ struct DevelopInspector: View {
             Button {
                 withAnimation { expanded.wrappedValue.toggle() }
             } label: {
-                Text(title).fontWeight(.semibold)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
+                HStack(spacing: 6) {
+                    Text(title).fontWeight(.semibold)
+                    if showDot {
+                        Circle().fill(appearance.accentColor(for: colorScheme).opacity(0.7))
+                            .frame(width: 4, height: 4)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }.buttonStyle(.plain)
+            .accessibilityIdentifier("category-" + title)
+            .accessibilityLabel(showDot ? title + "、編集済み" : title)
         }
     }
 }
