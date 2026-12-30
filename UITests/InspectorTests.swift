@@ -14,5 +14,6 @@ final class InspectorTests: XCTestCase {
         app.open(directory.appending(path: "sample.jpg"))
         addTeardownBlock { @MainActor in app.terminate() }
         XCTAssertTrue(app.windows["editor"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.windows["editor"].staticTexts["LURI"].waitForExistence(timeout: 5))
     }
 }
