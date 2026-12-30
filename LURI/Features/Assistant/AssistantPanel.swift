@@ -155,7 +155,7 @@ struct AssistantPanel: View {
         }
         .padding(8)
         .background(.background, in: .rect(cornerRadius: 15))
-        .overlay(RoundedRectangle(cornerRadius: 15).stroke(focused ? AnyShapeStyle(.tint) : AnyShapeStyle(.separator)))
+        .overlay(RoundedRectangle(cornerRadius: 15).stroke(.separator))
     }
 
     @ViewBuilder private func conflict(_ reply: AssistantReply) -> some View {
