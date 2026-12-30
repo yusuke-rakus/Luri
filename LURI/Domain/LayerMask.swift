@@ -1,9 +1,5 @@
 import Foundation
 
-package enum LayerBlend: String, Codable, CaseIterable, Sendable {
-    case normal = "通常", multiply = "乗算", screen = "スクリーン", overlay = "オーバーレイ"
-}
-
 package enum MaskKind: String, Codable, CaseIterable, Sendable {
     case brush = "ブラシ", linear = "線形グラデーション", radial = "円形グラデーション"
     case color = "色範囲", luminance = "輝度範囲", depth = "奥行き範囲"
@@ -59,18 +55,16 @@ package struct LayerMask: Codable, Equatable, Sendable {
 
 package struct LayerStyle: Codable, Equatable, Sendable {
     package var opacity = 100.0
-    package var blend = LayerBlend.normal
     package var masks: [LayerMask] = []
 
     package init() {}
     package var valid: Bool {
         (0...100).contains(opacity) && masks.count <= 64 && masks.allSatisfy(\.valid)
     }
-    var global: Bool { masks.isEmpty && opacity == 100 && blend == .normal }
+    var global: Bool { masks.isEmpty && opacity == 100 }
     package var summary: String {
         var parts = masks.map { $0.operation.rawValue + ($0.inverted ? "・反転" : "") + " " + $0.kind.rawValue }
-        if opacity != 100 { parts.append("不透明度 \(opacity.formatted())%") }
-        if blend != .normal { parts.append(blend.rawValue) }
+        if opacity != 100 { parts.append("適用量 \(opacity.formatted())%") }
         return parts.joined(separator: "、")
     }
 }

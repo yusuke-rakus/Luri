@@ -6,10 +6,10 @@ struct LayerOptions: View {
     let layer: AdjustmentLayer
     @ViewState private var editing = false
 
-    private func binding<T>(_ key: WritableKeyPath<LayerStyle, T>) -> Binding<T> {
-        Binding(get: { layer.style[keyPath: key] }, set: { value in
+    private var amount: Binding<Double> {
+        Binding(get: { layer.style.opacity }, set: { value in
             var style = layer.style
-            style[keyPath: key] = value
+            style.opacity = value
             editor.edit(.style(layer.id, style))
         })
     }
@@ -21,12 +21,10 @@ struct LayerOptions: View {
     var body: some View {
         VStack(spacing: 8) {
             HStack {
-                Text("不透明度")
-                Slider(value: binding(\.opacity), in: 0...100, step: 1, onEditingChanged: editor.adjusting)
+                Text("適用量")
+                Slider(value: amount.snapped(to: 1), in: 0...100, onEditingChanged: editor.adjusting)
+                    .accessibilityLabel("適用量")
                 Text(layer.style.opacity.formatted(.number.precision(.fractionLength(0...1))) + "%").monospacedDigit()
-            }
-            Picker("描画モード", selection: binding(\.blend)) {
-                ForEach(LayerBlend.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
             HStack {
                 Button {
@@ -36,9 +34,9 @@ struct LayerOptions: View {
                           systemImage: "circle.lefthalf.filled")
                 }
                 Spacer()
-                Button("合成設定をリセット", systemImage: "arrow.counterclockwise") {
+                Button("マスクと適用量をリセット", systemImage: "arrow.counterclockwise") {
                     editor.edit(.style(layer.id, .init()))
-                }.labelStyle(.iconOnly).help("マスク・不透明度・描画モードをリセット")
+                }.labelStyle(.iconOnly).help("マスクと適用量をリセット")
                     .disabled(layer.style == LayerStyle())
             }
         }
@@ -215,7 +213,17 @@ private struct MaskEditor: View {
                 Spacer()
                 Text(value.wrappedValue.formatted(.number.precision(.fractionLength(0...1))) + unit).monospacedDigit()
             }
-            Slider(value: value, in: limits, step: step).accessibilityLabel(label)
+            Slider(value: value.snapped(to: step), in: limits).accessibilityLabel(label)
         }
+    }
+}
+
+private extension Binding where Value == Double {
+    // Keep the native track continuous so macOS doesn't draw a tick below every step.
+    func snapped(to step: Double) -> Binding<Double> {
+        Binding(get: { wrappedValue }, set: { value in
+            let snapped = (value / step).rounded() * step
+            if snapped != wrappedValue { wrappedValue = snapped }
+        })
     }
 }

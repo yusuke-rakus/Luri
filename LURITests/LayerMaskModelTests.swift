@@ -3,7 +3,12 @@ import Testing
 @testable import LURICore
 
 @Test func layerMaskSettingsValidateAndRoundTrip() throws {
-    var style = LayerStyle()
+    let saved = Data(#"{"opacity":75,"masks":[],"blend":"オーバーレイ"}"#.utf8)
+    var style = try JSONDecoder().decode(LayerStyle.self, from: saved)
+    #expect(style.opacity == 75)
+    let data = try JSONEncoder().encode(style)
+    let fields = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    #expect(Set(fields.keys) == ["opacity", "masks"])
     var mask = LayerMask(.linear)
     style.masks = [mask]
     #expect(style.valid)
