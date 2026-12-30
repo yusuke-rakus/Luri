@@ -58,7 +58,7 @@ private func gray(_ level: CGFloat, width: Int = 1920) -> CIImage {
 @Test @MainActor func finishingReviewAndWheel() async throws {
     let store = EditorStore(photo: Photo(URL(fileURLWithPath: "/test")), initialKelvin: nil)
     let initial = store.current
-    var agent = DevelopmentAgent(original: initial, limit: 2)
+    var agent = DevelopmentAgent(original: initial, limit: 3)
     func parse(_ center: String) throws -> AssistantReply {
         try AssistantReply.parse("""
             {"kind":"edit","message":"フィルム","changes":[
@@ -86,7 +86,8 @@ private func gray(_ level: CGFloat, width: Int = 1920) -> CIImage {
     #expect(layers.last?["ビネット・中心X"] == 0)
     let specs = try #require(payload["parameters"] as? [[String: Any]])
     #expect(specs.first { $0["name"] as? String == "ビネット・中心X" }?["default"] as? Int == 50)
-    let final = try #require(try agent.evaluate(parse("35")))
+    #expect(try agent.evaluate(parse("35")) == nil)
+    let final = try #require(try agent.evaluate(.init(kind: .accept, message: "試作を確認済み", changes: [:])))
     #expect(store.apply(.addAI(final.changes)))
     let id = store.selected
     #expect(store.current.value(.vignetteX, at: store.index) == 35)

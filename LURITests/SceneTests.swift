@@ -100,7 +100,7 @@ private func field(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, size: Int = 512) ->
     for key in Adjustment.sceneControls { #expect(request.text.contains(key.rawValue)) }
     let revised = try parse(18)
     #expect(try agent.evaluate(revised) == nil)
-    let result = try #require(try agent.evaluate(revised))
+    let result = try #require(try agent.evaluate(.init(kind: .accept, message: "試作を確認済み", changes: [:])))
     #expect(throws: AssistantFailure.self) { try parse(65) }
     #expect(throws: AssistantFailure.self) { try parse(3.5) }
     #expect(throws: AssistantFailure.self) { try parse(20, unit: "%") }

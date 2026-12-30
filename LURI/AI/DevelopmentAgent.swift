@@ -3,7 +3,7 @@ import Foundation
 /// Each review replaces a single trial layer above the immutable starting edits.
 package struct DevelopmentAgent: Sendable {
     package static let limits = 2...10
-    package static let defaultLimit = 3
+    package static let defaultLimit = 5
 
     private let original: Development
     let supportsProfile: Bool
@@ -27,22 +27,23 @@ package struct DevelopmentAgent: Sendable {
 
     /// A nil result requests another rendered review. No trial is committed to the editor.
     package mutating func evaluate(_ reply: AssistantReply) throws -> AssistantReply? {
-        guard reply.style.global || !reply.isEmpty,
-              supportsProfile || reply.changes[.lensProfile] == nil,
-              reply.kind == .edit || reply.isEmpty,
-              let layer = original.aiLayer(id: candidate.id, values: reply.changes, curves: reply.curves, style: reply.style)
-        else { throw AssistantFailure.invalid }
-        if reply.kind == .question { return reply }
-        let finished = reply.isEmpty || pass == limit
-            || (reply.changes == candidate.values && reply.curves == candidate.curves && reply.style == candidate.style)
-        if !reply.isEmpty {
+        switch reply.kind {
+        case .edit:
+            guard !reply.isEmpty,
+                  supportsProfile || reply.changes[.lensProfile] == nil,
+                  let layer = original.aiLayer(id: candidate.id, values: reply.changes, curves: reply.curves, style: reply.style)
+            else { throw AssistantFailure.invalid }
+            guard pass < limit else { throw AssistantFailure.reviewLimit }
             candidate = layer
+            pass += 1
+            return nil
+        case .accept:
+            guard reply.isEmpty, reply.style.global, !candidate.isEmpty else { throw AssistantFailure.invalid }
+            return AssistantReply(kind: .accept, message: reply.message, changes: candidate.values,
+                                  style: candidate.style, curves: candidate.curves)
+        case .explanation, .question:
+            guard reply.isEmpty, reply.style.global else { throw AssistantFailure.invalid }
+            return reply
         }
-        if finished {
-            return AssistantReply(kind: candidate.isEmpty ? .explanation : .edit,
-                                  message: reply.message, changes: candidate.values, style: candidate.style, curves: candidate.curves)
-        }
-        pass += 1
-        return nil
     }
 }

@@ -6,15 +6,21 @@ import UniformTypeIdentifiers
 package protocol AssistantClient: Sendable {
     func models() async throws -> [AssistantModel]
     func send(_ request: AssistantRequest, conversation: UUID,
-              progress: @escaping @Sendable () -> Void) async throws -> AssistantReply
+              progress: @escaping @Sendable (AssistantProgress) async -> Void) async throws -> AssistantReply
     func shutdown() async
 }
 
+package enum AssistantProgress: Sendable {
+    case receiving
+    case reasoningSummary(String)
+}
+
 package enum AssistantFailure: Error, LocalizedError {
-    case selection, version, isolation, login, unavailable, limit, timeout, invalid, image, connection
+    case reviewLimit, selection, version, isolation, login, unavailable, limit, timeout, invalid, image, connection
 
     package var errorDescription: String? {
         switch self {
+        case .reviewLimit: "再評価の上限に達しました。確認済みの補正が採用されなかったため、編集は適用していません。"
         case .selection: "モデルか推論強度が利用できません。選び直してください。"
         case .version: "Homebrew 版 Codex 0.180.0 が必要です。"
         case .isolation: "Codex の隔離を確認できません。AI の利用を停止しました。"
@@ -145,7 +151,7 @@ package struct AssistantRequest: Sendable {
 }
 
 package struct AssistantReply: Sendable {
-    package enum Kind: String, Sendable { case edit, explanation, question }
+    package enum Kind: String, Sendable { case edit, accept, explanation, question }
     package let kind: Kind
     package let message: String
     package let changes: [Adjustment: Double]
@@ -169,7 +175,7 @@ package struct AssistantReply: Sendable {
                            "unit": ["type": "string", "enum": ["", "EV", "K", "°", "%", "px", "本"]]]
         ]
         return ["type": "object", "additionalProperties": false, "required": ["kind", "message", "changes"],
-                "properties": ["kind": ["type": "string", "enum": ["edit", "explanation", "question"]],
+                "properties": ["kind": ["type": "string", "enum": ["edit", "accept", "explanation", "question"]],
                                "message": ["type": "string"], "changes": ["type": "array", "items": item]]]
     }
 
@@ -219,7 +225,7 @@ package struct AssistantReply: Sendable {
             changes[key] = number.doubleValue
         }
         let values = changes.filter { $0.value != $0.key.defaultValue }
-        guard style.global || !values.isEmpty || !curves.isEmpty else { throw AssistantFailure.invalid }
+        guard kind != .edit || !values.isEmpty || !curves.isEmpty else { throw AssistantFailure.invalid }
         return Self(kind: kind, message: message, changes: values, style: style, curves: curves)
     }
 }

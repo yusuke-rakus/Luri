@@ -89,7 +89,7 @@ private let swap = """
     #expect(!request.text.contains(cube.name) && !request.text.contains(cube.rgba.base64EncodedString()))
     let revised = try AssistantReply.parse(json.replacingOccurrences(of: ":40", with: ":35"), raw: false)
     #expect(try agent.evaluate(revised) == nil)
-    let final = try #require(try agent.evaluate(revised))
+    let final = try #require(try agent.evaluate(.init(kind: .accept, message: "試作を確認済み", changes: [:])))
     #expect(store.apply(.addAI(final.changes)))
     let id = store.selected
     #expect(!store.apply(.set(id, .rotation, -1.25, .degrees)))

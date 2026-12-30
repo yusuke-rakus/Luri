@@ -61,7 +61,7 @@ private func field(_ color: CIColor = .red) -> CIImage {
     var revised = reply
     revised.style.opacity = 90
     #expect(try agent.evaluate(revised) == nil)
-    let final = try #require(try agent.evaluate(revised))
+    let final = try #require(try agent.evaluate(.init(kind: .accept, message: "試作を確認済み", changes: [:])))
     #expect(store.apply(.addAI(final.changes, style: final.style)))
     let id = store.selected
     let original = store.current.layers[1]

@@ -100,7 +100,7 @@ private func renderSample(_ image: CIImage, _ values: [Adjustment: Double], _ cu
     #expect(layers.last?["ブルー・色相"] as? Int == 10)
     let onlyCurve = AssistantReply(kind: .edit, message: "再評価", changes: [:], curves: proposal.curves)
     #expect(try agent.evaluate(onlyCurve) == nil)
-    let final = try #require(try agent.evaluate(AssistantReply(kind: .explanation, message: "完了", changes: [:])))
+    let final = try #require(try agent.evaluate(AssistantReply(kind: .accept, message: "完了", changes: [:])))
     #expect(final.changes.isEmpty && final.curves == proposal.curves)
     #expect(store.apply(.addAI(final.changes, curves: final.curves)))
     let id = store.selected
