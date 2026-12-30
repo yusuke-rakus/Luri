@@ -65,63 +65,7 @@ struct DevelopInspector: View {
                                 .labelStyle(.iconOnly).buttonStyle(IconButtonStyle()).help("レイヤーを追加")
                         }
                     }
-                    Divider()
-                    adjustments("ライト", [.exposure, .contrast, .highlights, .shadows, .whites, .blacks, .midtones, .gamma], store, $light)
-                    Divider()
-                    adjustments("カラー", [.temperature, .tint, .saturation, .vibrance, .hue, .castRemoval], store, $color)
-                    Divider()
-                    adjustments("質感", [.texture, .clarity, .dehaze, .structure, .softness], store, $detail)
-                    Divider()
-                    adjustments("カラーミキサー", mixerComponent.keys, store, $mixer) {
-                        Picker("調整項目", selection: $mixerComponent) {
-                            ForEach(MixerComponent.allCases, id: \.self) { component in
-                                Text(component.title).tag(component)
-                            }
-                        }
-                        .labelsHidden().pickerStyle(.segmented)
-                    }
-                    Divider()
-                    adjustments("トーンカーブ", Adjustment.regions, store, $curves) {
-                        CurveEditor(editor: editor, store: store)
-                    }
-                    Divider()
-                    adjustments("カラーグレーディング", zone.keys + [.gradeBlend, .gradeBalance], store, $grading) {
-                        Picker("領域", selection: $zone) {
-                            ForEach(GradeZone.allCases, id: \.self) { target in
-                                Text(target.rawValue).tag(target)
-                            }
-                        }
-                        GradingWheel(editor: editor, store: store, zone: zone)
-                    }
-                    Divider()
-                    adjustments("ビネット", Adjustment.vignette, store, $vignette)
-                    Divider()
-                    adjustments("フィルム", Adjustment.film, store, $film)
-                    Divider()
-                    adjustments("シャープネス", Adjustment.sharpening, store, $sharpening)
-                    Divider()
-                    adjustments("ノイズ除去", Adjustment.denoising, store, $denoising)
-                    Divider()
-                    adjustments("レンズ補正", Adjustment.lens.filter { $0 != .lensProfile }, store, $lens) {
-                        if editor.frame?.alternateLensImage != nil {
-                            Picker("レンズプロファイル", selection: Binding(
-                                get: { store.current.value(.lensProfile, at: store.index) },
-                                set: { editor.edit(.set(store.selected, .lensProfile, $0, .relative)) }
-                            )) {
-                                Text("指定なし").tag(0.0)
-                                Text("自動補正").tag(1.0)
-                                Text("オフ").tag(-1.0)
-                            }
-                            Text(editor.frame?.metadata.baseline?.lensEnabled == true
-                                 ? "RAW の初期設定はオン" : "RAW の初期設定はオフ")
-                                .font(.caption).foregroundStyle(.secondary)
-                        } else {
-                            Text("対応プロファイルなし・手動補正のみ")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    Divider()
-                    creativeGroups(store)
+                    adjustmentSections(store)
                     Divider()
                 }
                 if editor.library.selected != nil {
@@ -139,51 +83,114 @@ struct DevelopInspector: View {
         }.background(appearance.resolvedBackgroundColor(for: colorScheme))
     }
 
-    @ViewBuilder private func creativeGroups(_ store: EditorStore) -> some View {
-        adjustments("モノクロ", Array(Adjustment.mono.dropFirst()), store, $mono) {
-            Toggle("モノクロ変換", isOn: Binding(
-                get: { store.current.value(.monoMode, at: store.index) == 1 },
-                set: { editor.edit(.set(store.selected, .monoMode, $0 ? 1 : 0, .relative)) }
-            ))
+    private func adjustmentSection<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 8) {
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityAddTraits(.isHeader)
+                Rectangle().fill(Color(nsColor: .separatorColor)).frame(height: 1).accessibilityHidden(true)
+            }
+            content()
+                .padding(.leading, 8)
         }
-        Divider()
-        adjustments("キャリブレーション", Adjustment.calibration, store, $calibration)
-        Divider()
-        adjustments("グロー", Adjustment.glow, store, $glow)
-        Divider()
-        adjustments("LUT・ルック", Array(Adjustment.look.dropFirst()), store, $look) {
-            Picker("LUT", selection: Binding(
-                get: { store.current.value(.lut, at: store.index) },
-                set: { editor.edit(.set(store.selected, .lut, $0, .relative)) }
-            )) {
-                Text("なし").tag(0.0)
-                Text("暖色").tag(1.0)
-                Text("寒色").tag(2.0)
-                if let cube = store.current.layers[store.index].cube {
-                    Text(verbatim: cube.name).tag(3.0)
+        .padding(.top, 3)
+    }
+
+    @ViewBuilder private func adjustmentSections(_ store: EditorStore) -> some View {
+        adjustmentSection("基本補正") {
+            adjustments("ライト", [.exposure, .contrast, .highlights, .shadows, .whites, .blacks, .midtones, .gamma], store, $light)
+            adjustments("カラー", [.temperature, .tint, .saturation, .vibrance, .hue, .castRemoval], store, $color)
+            adjustments("質感", [.texture, .clarity, .dehaze, .structure, .softness], store, $detail)
+        }
+        adjustmentSection("色調・トーン") {
+            adjustments("トーンカーブ", Adjustment.regions, store, $curves) {
+                CurveEditor(editor: editor, store: store)
+            }
+            adjustments("カラーミキサー", mixerComponent.keys, store, $mixer) {
+                Picker("調整項目", selection: $mixerComponent) {
+                    ForEach(MixerComponent.allCases, id: \.self) { component in
+                        Text(component.title).tag(component)
+                    }
+                }
+                .labelsHidden().pickerStyle(.segmented)
+            }
+            adjustments("カラーグレーディング", zone.keys + [.gradeBlend, .gradeBalance], store, $grading) {
+                Picker("領域", selection: $zone) {
+                    ForEach(GradeZone.allCases, id: \.self) { target in
+                        Text(target.rawValue).tag(target)
+                    }
+                }
+                GradingWheel(editor: editor, store: store, zone: zone)
+            }
+            adjustments("キャリブレーション", Adjustment.calibration, store, $calibration)
+        }
+        adjustmentSection("ディテール・補正") {
+            adjustments("シャープネス", Adjustment.sharpening, store, $sharpening)
+            adjustments("ノイズ除去", Adjustment.denoising, store, $denoising)
+            adjustments("レンズ補正", Adjustment.lens.filter { $0 != .lensProfile }, store, $lens) {
+                if editor.frame?.alternateLensImage != nil {
+                    Picker("レンズプロファイル", selection: Binding(
+                        get: { store.current.value(.lensProfile, at: store.index) },
+                        set: { editor.edit(.set(store.selected, .lensProfile, $0, .relative)) }
+                    )) {
+                        Text("指定なし").tag(0.0)
+                        Text("自動補正").tag(1.0)
+                        Text("オフ").tag(-1.0)
+                    }
+                    Text(editor.frame?.metadata.baseline?.lensEnabled == true
+                         ? "RAW の初期設定はオン" : "RAW の初期設定はオフ")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text("対応プロファイルなし・手動補正のみ")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
             }
-            Button(readingCube ? "読み込み中…" : ".cube を読み込む…") {
-                importCube(store)
-            }.disabled(readingCube)
+            adjustments("ジオメトリ", Adjustment.geometry, store, $geometry)
         }
-        Divider()
-        adjustments("ジオメトリ", Adjustment.geometry, store, $geometry)
-        Divider()
-        adjustments("風景", Adjustment.landscape, store, $landscape) {
-            if let frame = editor.frame { DetectionStatus(frame: frame, portrait: false) }
+        adjustmentSection("被写体別補正") {
+            adjustments("ポートレート", Adjustment.portrait, store, $portrait) {
+                if let frame = editor.frame { DetectionStatus(frame: frame, portrait: true) }
+            }
+            adjustments("風景", Adjustment.landscape, store, $landscape) {
+                if let frame = editor.frame { DetectionStatus(frame: frame, portrait: false) }
+            }
         }
-        Divider()
-        adjustments("ポートレート", Adjustment.portrait, store, $portrait) {
-            if let frame = editor.frame { DetectionStatus(frame: frame, portrait: true) }
+        adjustmentSection("光・空気感") {
+            adjustments("リライト", Adjustment.relight, store, $relight) {
+                Text("奥行きで前景と背景の境界を移動します。").font(.caption).foregroundStyle(.secondary)
+            }
+            adjustments("大気・光の演出", Adjustment.atmosphere, store, $atmosphere) {
+                Text("光源は変形・クロップ前の左上が原点です。光芒を上げて位置や本数を調整します。").font(.caption).foregroundStyle(.secondary)
+            }
+            adjustments("グロー", Adjustment.glow, store, $glow)
         }
-        Divider()
-        adjustments("リライト", Adjustment.relight, store, $relight) {
-            Text("奥行きで前景と背景の境界を移動します。").font(.caption).foregroundStyle(.secondary)
-        }
-        Divider()
-        adjustments("大気・光の演出", Adjustment.atmosphere, store, $atmosphere) {
-            Text("光源は変形・クロップ前の左上が原点です。光芒を上げて位置や本数を調整します。").font(.caption).foregroundStyle(.secondary)
+        adjustmentSection("スタイル・効果") {
+            adjustments("LUT・ルック", Array(Adjustment.look.dropFirst()), store, $look) {
+                Picker("LUT", selection: Binding(
+                    get: { store.current.value(.lut, at: store.index) },
+                    set: { editor.edit(.set(store.selected, .lut, $0, .relative)) }
+                )) {
+                    Text("なし").tag(0.0)
+                    Text("暖色").tag(1.0)
+                    Text("寒色").tag(2.0)
+                    if let cube = store.current.layers[store.index].cube {
+                        Text(verbatim: cube.name).tag(3.0)
+                    }
+                }
+                Button(readingCube ? "読み込み中…" : ".cube を読み込む…") {
+                    importCube(store)
+                }.disabled(readingCube)
+            }
+            adjustments("モノクロ", Array(Adjustment.mono.dropFirst()), store, $mono) {
+                Toggle("モノクロ変換", isOn: Binding(
+                    get: { store.current.value(.monoMode, at: store.index) == 1 },
+                    set: { editor.edit(.set(store.selected, .monoMode, $0 ? 1 : 0, .relative)) }
+                ))
+            }
+            adjustments("フィルム", Adjustment.film, store, $film)
+            adjustments("ビネット", Adjustment.vignette, store, $vignette)
         }
     }
 
