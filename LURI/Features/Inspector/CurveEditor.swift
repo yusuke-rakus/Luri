@@ -74,6 +74,7 @@ struct CurveEditor: View {
             if let selected, points.indices.contains(selected) {
                 let p = points[selected]
                 Text("\(p.x) → \(p.y)%").monospacedDigit()
+                    .modifier(EditedAdjustmentStyle(changed: true))
                 Button("点を削除", systemImage: "minus.circle") {
                     var next = points
                     next.remove(at: selected)
