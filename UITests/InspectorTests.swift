@@ -75,6 +75,48 @@ final class InspectorTests: XCTestCase {
     }
 
     @MainActor
+    func testAssistantReviewsTrialAndAppliesOnce() throws {
+        continueAfterFailure = false
+        let path = try XCTUnwrap(ProcessInfo.processInfo.environment["LURI_UI_DIR"])
+        let directory = URL(filePath: path, directoryHint: .isDirectory)
+        let url = directory.appending(path: "LURI.app")
+        let identifier = try XCTUnwrap(Bundle(url: url)?.bundleIdentifier)
+        guard identifier.hasPrefix("com.yusukematsumoto.luri.uitest.") else {
+            return XCTFail("UIテスト専用のアプリを指定してください")
+        }
+        let photo = directory.appending(path: "assistant.jpg")
+        let app = XCUIApplication(url: url)
+        app.launchEnvironment["LURI_UI_TEST_ASSISTANT"] = "1"
+        app.launch()
+        addTeardownBlock { @MainActor in app.terminate() }
+        app.open(photo)
+        let window = app.windows["editor"]
+        let assistant = window.buttons["AI に相談"]
+        XCTAssertTrue(assistant.waitForExistence(timeout: 15))
+        assistant.click()
+        let input = window.descendants(matching: .any)["assistant-instruction"]
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        input.click()
+        input.typeText("Brighten the shadows")
+        let send = window.buttons["送信"]
+        XCTAssertTrue(send.isEnabled)
+        send.click()
+        let undo = window.buttons["元に戻す"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 15))
+        let layer = window.checkBoxes.matching(NSPredicate(format: "label MATCHES %@", #"2\s+AI"#)).firstMatch
+        XCTAssertTrue(layer.exists)
+        let progress = window.buttons["自動現像の経過"]
+        progress.click()
+        XCTAssertTrue(window.descendants(matching: .any)["assistant-reason-1"].waitForExistence(timeout: 5))
+        XCTAssertTrue(window.descendants(matching: .any)["assistant-summary-2"].exists)
+        capture(window, "AssistantReview")
+        progress.click()
+        undo.click()
+        XCTAssertTrue(undo.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(layer.exists)
+    }
+
+    @MainActor
     private func capture(_ window: XCUIElement, _ name: String) {
         // Xcode can fail the entire test when cropping a window on a secondary display.
         guard CGDisplayBounds(CGMainDisplayID()).contains(window.frame) else {

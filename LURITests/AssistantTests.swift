@@ -38,6 +38,9 @@ import Testing
     #expect(try parse(exposure).changes == [.exposure: 0.3])
     #expect(try parse("", "question").changes.isEmpty)
     #expect(throws: AssistantFailure.invalid) { try parse(exposure, "explanation") }
+    #expect(throws: AssistantFailure.invalid) { try parse(exposure, "accept") }
+    #expect(throws: AssistantFailure.invalid) { try parse("") }
+    #expect(try parse("", "accept").kind == .accept)
     for invalid in [exposure, #"{"name":"白","unit":"","value":5}"#, #"{"name":"色温度","unit":"K","value":5100}"#,
                     #"{"name":"彩度","unit":"","value":101}"#, #"{"name":"彩度","unit":"","value":true}"#,
                     #"{"name":"彩度","unit":"","value":1,"id":1}"#] {
@@ -102,17 +105,29 @@ func assistantLive() async throws {
     let client = CodexClient()
     let conversation = UUID()
     let state = Development(initialKelvin: nil, layers: [AdjustmentLayer()])
-    let request = try await AssistantRequest.make(image: chart(), state: state, histogram: nil,
-        instruction: "写真の主な色を理由に含め、露出だけ+0.35 EVに調整して",
-        agent: DevelopmentAgent(original: state, limit: 3))
-    let reply = try await client.send(request, conversation: conversation) {}
-    #expect(reply.changes == [.exposure: 0.35])
-    #expect(reply.message.contains("赤"))
-    let next = try await AssistantRequest.make(image: chart(), state: state, histogram: nil,
-        instruction: "さきほど提案した露出の値を0.10 EV下げた値だけを新規レイヤーに設定して",
-        agent: DevelopmentAgent(original: state, limit: 3))
-    let again = try await client.send(next, conversation: conversation) {}
-    #expect(again.changes == [.exposure: 0.25])
+    var agent = DevelopmentAgent(original: state, limit: 2)
+    let instruction = "1回目は露出だけ -2 EV の試作を提案してください。再評価では、赤い画像が初回より暗くなっていることを画像で確認できた場合だけ採用し、確認できた変化を日本語で説明してください。"
+    let source = chart()
+    let request = try await AssistantRequest.make(image: source, state: state, histogram: nil,
+                                                  instruction: instruction, agent: agent)
+    let observedSummary = OSAllocatedUnfairLock(initialState: false)
+    let progress: @Sendable (AssistantProgress) async -> Void = { event in
+        if case .reasoningSummary = event { observedSummary.withLock { $0 = true } }
+    }
+    let reply = try await client.send(request, conversation: conversation, progress: progress)
+    #expect(reply.changes == [.exposure: -2])
+    try #require(try agent.evaluate(reply) == nil)
+    let preview = agent.preview
+    var pipeline = DevelopPipeline(source)
+    let rendered = pipeline.render(preview.layers)
+    let next = try await AssistantRequest.make(image: rendered, state: preview, histogram: nil,
+                                               instruction: instruction, agent: agent)
+    #expect(next.jpeg != request.jpeg)
+    let again = try await client.send(next, conversation: conversation, progress: progress)
+    #expect(again.kind == .accept)
+    #expect(again.message.contains("暗"))
+    #expect(try agent.evaluate(again)?.changes == [.exposure: -2])
+    print("LURI live reasoning summary received: \(observedSummary.withLock { $0 })")
     await client.shutdown()
 }
 
@@ -124,10 +139,12 @@ private final class Peer: CodexTransport {
     let isolated: Bool
     let hooked: Bool
     let acceptsTurn: Bool
+    let reportsSummary: Bool
     let sent = OSAllocatedUnfairLock(initialState: [Data]())
 
-    init(isolated: Bool, hooked: Bool, acceptsTurn: Bool = false) {
+    init(isolated: Bool, hooked: Bool, acceptsTurn: Bool = false, reportsSummary: Bool = false) {
         self.acceptsTurn = acceptsTurn
+        self.reportsSummary = reportsSummary
         self.isolated = isolated
         self.hooked = hooked
     }
@@ -156,7 +173,36 @@ private final class Peer: CodexTransport {
         default: result = [:]
         }
         stream.continuation.yield(try! JSONSerialization.data(withJSONObject: ["id": id, "result": result]))
+        if reportsSummary, obj["method"] as? String == "turn/start" {
+            func notify(_ method: String, _ details: [String: Any], turn: String = "pending") {
+                var params = details
+                params["threadId"] = "thread"
+                params["turnId"] = turn
+                stream.continuation.yield(try! JSONSerialization.data(withJSONObject: ["method": method, "params": params]))
+            }
+            notify("item/reasoning/summaryTextDelta", ["itemId": "r", "summaryIndex": 0, "delta": "別の送信"], turn: "stale")
+            notify("item/reasoning/summaryTextDelta", ["itemId": "r", "summaryIndex": 0, "delta": "明るさを"])
+            notify("item/reasoning/summaryTextDelta", ["itemId": "r", "summaryIndex": 0, "delta": "確認"])
+            notify("item/completed", ["item": ["type": "reasoning", "id": "r", "summary": ["明るさを確認した"]]])
+            notify("item/agentMessage/delta", ["delta": "{"])
+            notify("item/completed", ["item": ["type": "agentMessage", "text": #"{"kind":"explanation","message":"補正不要","changes":[]}"#]])
+            notify("turn/completed", ["turn": ["id": "pending", "status": "completed"]])
+        }
+
     }
+}
+
+@Test func assistantStreamsPublicSummary() async throws {
+    let peer = Peer(isolated: true, hooked: false, acceptsTurn: true, reportsSummary: true)
+    let client = CodexClient { peer }
+    let summaries = OSAllocatedUnfairLock(initialState: [String]())
+    let request = AssistantRequest(jpeg: Data(), text: "{}", raw: false)
+    let reply = try await client.send(request, conversation: UUID()) { event in
+        if case .reasoningSummary(let summary) = event { summaries.withLock { $0.append(summary) } }
+    }
+    #expect(reply.kind == .explanation)
+    #expect(summaries.withLock { $0 } == ["明るさを", "明るさを確認", "明るさを確認した"])
+    await client.shutdown()
 }
 
 @Test func assistantIsolationGate() async throws {
@@ -172,7 +218,7 @@ private final class Peer: CodexTransport {
         let client = CodexClient { peer }
         let allowed = isolated && !hooked
         do {
-            _ = try await client.send(request, conversation: UUID()) {}
+            _ = try await client.send(request, conversation: UUID()) { _ in }
             Issue.record("Expected a closed mock transport or denied preflight")
         } catch {
             #expect(error as? AssistantFailure == (allowed ? .connection : .isolation))
@@ -185,9 +231,10 @@ private final class Peer: CodexTransport {
             let last = try #require(packets.last)
             let turn = try #require(try JSONSerialization.jsonObject(with: last) as? [String: Any])
             let params = try #require(turn["params"] as? [String: Any])
-            #expect(Set(params.keys) == ["input", "outputSchema", "threadId", "environments", "model", "effort"])
+            #expect(Set(params.keys) == ["input", "outputSchema", "threadId", "environments", "model", "effort", "summary"])
             #expect(params["model"] as? String == "example")
             #expect(params["effort"] as? String == "low")
+            #expect(params["summary"] as? String == "auto")
             let input = try #require(params["input"] as? [[String: String]])
             #expect(input == [["type": "text", "text": request.text],
                               ["type": "image", "url": "data:image/jpeg;base64," + request.jpeg.base64EncodedString()],
@@ -213,7 +260,7 @@ private final class Peer: CodexTransport {
     for index in 1...3 {
         var input = request
         if index == 2 { input.inference = InferenceSettings(model: "other", effort: "high") }
-        let task = Task { [input] in try await client.send(input, conversation: id) {} }
+        let task = Task { [input] in try await client.send(input, conversation: id) { _ in } }
         let deadline = ContinuousClock.now + .seconds(4)
         while count("turn/start") < index {
             try #require(ContinuousClock.now < deadline)
@@ -251,7 +298,7 @@ func exampleModel(_ id: String, efforts: [String], preferred: Bool = false) -> [
         let client = CodexClient { peer }
         let request = AssistantRequest(jpeg: Data(), text: "{}", raw: false, inference: selection)
         await #expect(throws: AssistantFailure.selection) {
-            _ = try await client.send(request, conversation: UUID()) {}
+            _ = try await client.send(request, conversation: UUID()) { _ in }
         }
         #expect(!peer.sent.withLock { $0 }.contains { String(decoding: $0, as: UTF8.self).contains("base64") })
     }

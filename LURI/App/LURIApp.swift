@@ -5,8 +5,16 @@ import SwiftUI
 @main
 struct LURIApp: App {
     @NSApplicationDelegateAdaptor(TerminationDelegate.self) private var delegate
-    @ViewState private var editor = Editor(libraryRepository: LibraryRepository())
+    @ViewState private var editor = Editor(assistant: Self.assistant(), libraryRepository: LibraryRepository())
     @ViewState private var appearance = Appearance()
+
+    private static func assistant() -> any AssistantClient {
+        if Bundle.main.bundleIdentifier?.hasPrefix("com.yusukematsumoto.luri.uitest.") == true,
+           ProcessInfo.processInfo.environment["LURI_UI_TEST_ASSISTANT"] == "1" {
+            return UITestAssistant()
+        }
+        return CodexClient()
+    }
 
     private func undo(redo: Bool) {
         if let text = NSApp.keyWindow?.firstResponder as? NSTextView {

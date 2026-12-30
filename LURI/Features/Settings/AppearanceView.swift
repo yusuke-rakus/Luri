@@ -196,7 +196,7 @@ struct SettingsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 Text("AI 自動現像").font(.title2.bold())
-                settingRow(title: "分析・再評価の上限", subtitle: "初回の分析を含む合計回数です。仕上がりが十分なら、上限に達する前に終了します。") {
+                settingRow(title: "分析・再評価の上限", subtitle: "初回の分析を含む合計回数です。標準は\(DevelopmentAgent.defaultLimit)回で、終了は Codex が判断します。") {
                     Picker("分析・再評価の上限", selection: $agentLimit) {
                         ForEach(DevelopmentAgent.limits, id: \.self) { count in
                             Text("\(count)回").tag(count)

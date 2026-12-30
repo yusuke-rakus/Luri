@@ -17,6 +17,7 @@ collect_results() {
 }
 trap collect_results EXIT
 sips -s format jpeg Resources/LURIIcon.png --out "$run/sample.jpg" >/dev/null
+cp "$run/sample.jpg" "$run/assistant.jpg"
 export TEST_RUNNER_LURI_UI_DIR="$run"
 xcodebuild test -project UITests/LURIUITests.xcodeproj -scheme LURIUITests \
     -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath .build/ui-tests/DerivedData \

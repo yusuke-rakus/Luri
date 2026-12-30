@@ -12,10 +12,12 @@ private actor DeferredReply: AssistantClient {
     }
 
     func send(_ request: AssistantRequest, conversation: UUID,
-              progress: @escaping @Sendable () -> Void) async throws -> AssistantReply {
-        requests.append(request)
-        progress()
-        return try await withCheckedThrowingContinuation { waiting = $0 }
+              progress: @escaping @Sendable (AssistantProgress) async -> Void) async throws -> AssistantReply {
+        try await withCheckedThrowingContinuation {
+            waiting = $0
+            requests.append(request)
+            Task { await progress(.receiving) }
+        }
     }
 
     func finish(_ error: AssistantFailure? = nil) {
@@ -24,8 +26,8 @@ private actor DeferredReply: AssistantClient {
         else { waiting?.resume(returning: .init(kind: .edit, message: "明るく", changes: [.exposure: 0.3])) }
     }
 
-    func answer(_ changes: [Adjustment: Double]) {
-        waiting?.resume(returning: .init(kind: changes.isEmpty ? .explanation : .edit,
+    func answer(_ changes: [Adjustment: Double], kind: AssistantReply.Kind = .edit) {
+        waiting?.resume(returning: .init(kind: kind,
                                          message: "仕上がりを確認", changes: changes))
         waiting = nil
     }
@@ -66,7 +68,7 @@ private actor DeferredReply: AssistantClient {
     editor.history(redo: false)
     await client.finish()
     try await waitUntil { await client.requests.count == 2 }
-    await client.answer([:])
+    await client.answer([:], kind: .accept)
     try await waitUntil { !chat.busy }
     #expect(store.current.layers.count == 1)
     let proposal = try #require(chat.proposal)
@@ -80,7 +82,7 @@ private actor DeferredReply: AssistantClient {
     #expect(next.contains("0.45") && next.contains("histogram"))
     await client.finish()
     try await waitUntil { await client.requests.count == 4 }
-    await client.answer([:])
+    await client.answer([:], kind: .accept)
     try await waitUntil { !chat.busy }
     #expect(store.current.layers.count == 3)
     await editor.saves.flush()
@@ -273,9 +275,9 @@ private actor DeferredReply: AssistantClient {
     let repo = EditRepository(directory: dir.appending(path: "edits"))
     let editor = Editor(defaults: defaults, repository: repo, assistant: client)
     await editor.loadModels()
-    #expect(editor.agentLimit == 3)
-    editor.agentLimit = 2
-    #expect(Editor(defaults: defaults).agentLimit == 2)
+    #expect(editor.agentLimit == 5)
+    editor.agentLimit = 3
+    #expect(Editor(defaults: defaults).agentLimit == 3)
     editor.add([file])
     try await waitUntil { editor.store != nil }
     let store = try #require(editor.store)
@@ -297,15 +299,22 @@ private actor DeferredReply: AssistantClient {
     #expect(requests[0].jpeg != requests[1].jpeg)
     let inputs = try requests.map { try #require(JSONSerialization.jsonObject(with: Data($0.text.utf8)) as? [String: Any]) }
     #expect(inputs.allSatisfy { $0["instruction"] as? String == "空の明るさを抑えて" })
-    #expect(inputs[0]["autoDevelop"] as? [String: Int] == ["pass": 1, "limit": 2])
-    #expect(inputs[1]["autoDevelop"] as? [String: Int] == ["pass": 2, "limit": 2])
+    #expect(inputs[0]["autoDevelop"] as? [String: Int] == ["pass": 1, "limit": 3])
+    #expect(inputs[1]["autoDevelop"] as? [String: Int] == ["pass": 2, "limit": 3])
     #expect((inputs[1]["layers"] as? [[String: Double]])?.last == ["露出": -1])
     let before = try #require(inputs[0]["histogram"] as? [String: Any])
     let after = try #require(inputs[1]["histogram"] as? [String: Any])
     #expect(before["red"] as? [Int] != after["red"] as? [Int])
+    #expect(chat.agentSteps.first?.next.contains("露出") == true)
     await client.answer([.exposure: -0.7, .contrast: 5])
+    try await waitUntil { await client.requests.count == 3 }
+    let finalTrial = try #require(await client.requests.last)
+    let finalInput = try #require(JSONSerialization.jsonObject(with: Data(finalTrial.text.utf8)) as? [String: Any])
+    #expect((finalInput["layers"] as? [[String: Double]])?.last == ["露出": -0.7, "コントラスト": 5])
+    #expect(finalTrial.jpeg != requests[1].jpeg && store.current == initial)
+    await client.answer([:], kind: .accept)
     try await waitUntil { !chat.busy }
-    #expect(await client.requests.count == 2)
+    #expect(await client.requests.count == 3)
     #expect(store.current.layers.count == initial.layers.count + 1)
     #expect(store.current.layers.last?.values == [.exposure: -0.7, .contrast: 5])
     #expect(chat.messages.count == 2 && chat.messages.last?.layer == store.selected)
@@ -346,7 +355,7 @@ private actor DeferredReply: AssistantClient {
             #expect(chat.error != nil && chat.retry == "落ち着いたトーンで" && store.current == initial)
         default:
             editor.edit(.set(store.selected, .exposure, 0.1, .ev))
-            await client.answer([:])
+            await client.answer([:], kind: .accept)
             try await waitUntil { !chat.busy }
             #expect(chat.proposal?.changes == [.exposure: -0.2])
             #expect(store.current.layers.count == 1 && store.current.layers[0].values[.exposure] == 0.1)
@@ -360,7 +369,7 @@ private actor DeferredReply: AssistantClient {
     var agent = DevelopmentAgent(original: state, limit: 10)
     let trial = AssistantReply(kind: .edit, message: "試作", changes: [.contrast: 5])
     #expect(try agent.evaluate(trial) == nil)
-    #expect(try agent.evaluate(.init(kind: .explanation, message: "完了", changes: [:]))?.changes == trial.changes)
+    #expect(try agent.evaluate(.init(kind: .accept, message: "完了", changes: [:]))?.changes == trial.changes)
     #expect(agent.pass == 2)
     #expect(throws: AssistantFailure.invalid) {
         try agent.evaluate(.init(kind: .edit, message: "不正", changes: [.exposure: 8]))
@@ -408,7 +417,7 @@ private actor DeferredReply: AssistantClient {
     editor.inference = InferenceSettings()
     await client.answer([.exposure: -0.3])
     try await waitUntil { await client.requests.count == 3 }
-    await client.answer([:])
+    await client.answer([:], kind: .accept)
     try await waitUntil { !chat.busy }
     let requests = await client.requests
     #expect(requests.map { $0.inference.effort } == ["low", "high", "high"])
@@ -438,8 +447,28 @@ private actor DeferredReply: AssistantClient {
     reopened.send()
     try await waitUntil { await client.requests.count == 4 }
     #expect(await client.requests.last?.reference == nil)
-    await client.answer([:])
+    await client.answer([:], kind: .explanation)
     try await waitUntil { !restored.busy }
     restored.clearHistory()
     #expect(try ConversationHistory(repository: database, photo: Photo(photo)).load().isEmpty)
+}
+
+
+@Test func agentRequiresExplicitAcceptanceAndHonorsDefaultLimit() throws {
+    let state = Development(initialKelvin: nil, layers: [AdjustmentLayer()])
+    var agent = DevelopmentAgent(original: state, limit: 0)
+    let trial = AssistantReply(kind: .edit, message: "明るくして確認します", changes: [.exposure: 0.3])
+    let accept = AssistantReply(kind: .accept, message: "確認済み", changes: [:])
+    #expect(agent.limit == 5)
+    #expect(throws: AssistantFailure.invalid) { try agent.evaluate(accept) }
+    let finish = AssistantReply(kind: .explanation, message: "変更不要", changes: [:])
+    #expect(try agent.evaluate(finish)?.isEmpty == true)
+    #expect(agent.pass == 1)
+    for pass in 2...5 {
+        #expect(try agent.evaluate(trial) == nil)
+        #expect(agent.pass == pass)
+    }
+    #expect(throws: AssistantFailure.reviewLimit) { try agent.evaluate(trial) }
+    #expect(try agent.evaluate(finish)?.isEmpty == true)
+    #expect(try agent.evaluate(accept)?.changes == trial.changes)
 }

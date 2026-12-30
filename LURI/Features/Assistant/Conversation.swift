@@ -73,6 +73,7 @@ final class Conversation {
         do {
             try history?.clear()
             messages.removeAll()
+            agentSteps.removeAll()
             savedCount = 0
             if history != nil { storageError = nil }
             proposal = nil
@@ -96,6 +97,14 @@ final class Conversation {
     var proposal: AssistantReply?
     var error: String?
     var retry: String?
+    struct AgentStep: Identifiable {
+        let id: Int
+        var summary = ""
+        var reason = ""
+        var next = ""
+    }
+
+    private(set) var agentSteps: [AgentStep] = []
     private(set) var agentProgress: String?
     var receiving = false
     var highlighted: UUID?
@@ -120,6 +129,7 @@ final class Conversation {
         let state = store.current
         let requestID = UUID()
         token = requestID
+        agentSteps.removeAll()
         error = nil
         receiving = false
         let attachment = retry == nil ? reference : retryReference
@@ -147,8 +157,11 @@ final class Conversation {
                 while true {
                     try Task.checkCancellation()
                     receiving = false
-                    let stage = agent.pass == 1 ? "分析中" : "再評価中"
-                    agentProgress = "\(stage)  \(agent.pass) / \(agent.limit)"
+                    let pass = agent.pass
+                    let step = agentSteps.count
+                    agentSteps.append(AgentStep(id: pass))
+                    let count = "  \(pass) / \(agent.limit)"
+                    agentProgress = (pass == 1 ? "分析中" : "試作画像を作成中") + count
                     let preview = agent.preview
                     let image = try await renderer.render(preview)
                     var stats = histogram
@@ -162,15 +175,26 @@ final class Conversation {
                     input.inference = inference
                     let timer = QualityMetrics.Timer()
                     timer?.mark("ai.connect")
-                    let response = try await client.send(input, conversation: id) { [weak self] in
-                        timer?.mark("ai.first")
-                        Task { @MainActor in
-                            if self?.token == requestID { self?.receiving = true }
+                    if pass > 1 { agentProgress = "再評価中" + count }
+                    let response = try await client.send(input, conversation: id) { [weak self] event in
+                        if case .receiving = event { timer?.mark("ai.first") }
+                        await MainActor.run {
+                            guard let self, self.token == requestID else { return }
+                            switch event {
+                            case .receiving: self.receiving = true
+                            case .reasoningSummary(let summary): self.agentSteps[step].summary = summary
+                            }
                         }
                     }
                     guard let editor, editor.store === store, token == requestID, !Task.isCancelled else { return }
                     timer?.mark("ai.result")
-                    guard let reply = try agent.evaluate(response) else { continue }
+                    agentSteps[step].reason = response.message
+                    guard let reply = try agent.evaluate(response) else {
+                        let values = Self.summary(response.changes, curves: response.curves, style: response.style, raw: state.isRaw)
+                        agentSteps[step].next = "試作して再評価します。\n" + values
+                        continue
+                    }
+                    if !reply.isEmpty { agentSteps[step].next = "確認済みの試作を採用します。" }
                     if reply.isEmpty {
                         record(reply.message, role: .assistant)
                     } else if store.dragging || store.current.revision != state.revision {
@@ -183,6 +207,10 @@ final class Conversation {
                 }
             } catch {
                 guard token == requestID, !Task.isCancelled else { return }
+                if error as? AssistantFailure == .reviewLimit {
+                    record(AssistantFailure.reviewLimit.localizedDescription, role: .notice)
+                    return
+                }
                 if let failure = error as? AssistantFailure, failure == .selection || failure == .unavailable {
                     editor?.invalidateModels()
                 }

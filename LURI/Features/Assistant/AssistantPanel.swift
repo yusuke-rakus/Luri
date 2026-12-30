@@ -8,6 +8,7 @@ struct AssistantPanel: View {
     @FocusState private var focused: Bool
     @ViewState private var confirmClear = false
     @ViewState private var pickingReference = false
+    @ViewState private var showAgentSteps = false
     private var canSend: Bool {
         editor.resolvedInference != nil && chat.ready && !store.dragging && !chat.busy && chat.proposal == nil &&
         !chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -88,6 +89,38 @@ struct AssistantPanel: View {
                                 Button("元に戻す") { focused = false; editor.history(redo: false) }.disabled(store.dragging)
                             }
                         }
+                        if !chat.agentSteps.isEmpty {
+                            Button {
+                                showAgentSteps.toggle()
+                            } label: {
+                                Label("自動現像の経過", systemImage: showAgentSteps ? "chevron.down" : "chevron.right")
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityValue(showAgentSteps ? "展開済み" : "折りたたみ済み")
+                            .id("agent-steps")
+                            if showAgentSteps {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    ForEach(chat.agentSteps) { step in
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            Text(step.id == 1 ? "初回分析" : "再評価 • \(step.id) 回目").font(.caption.bold())
+                                            if !step.summary.isEmpty {
+                                                Text(verbatim: step.summary).foregroundStyle(.secondary)
+                                                    .accessibilityIdentifier("assistant-summary-\(step.id)")
+                                            }
+                                            if !step.reason.isEmpty {
+                                                Text(verbatim: step.reason)
+                                                    .accessibilityIdentifier("assistant-reason-\(step.id)")
+                                            }
+                                            if !step.next.isEmpty { Text(verbatim: step.next).foregroundStyle(.secondary) }
+                                        }
+                                    }
+                                }
+                                .padding(.top, 4)
+                                .textSelection(.enabled)
+                            }
+                        }
                         if let reply = chat.proposal { conflict(reply) }
                         if let error = chat.error {
                             Text(error).foregroundStyle(.secondary)
@@ -97,11 +130,15 @@ struct AssistantPanel: View {
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }.defaultScrollAnchor(.bottom, for: .initialOffset)
                 .onChange(of: chat.messages.count) { proxy.scrollTo("bottom") }
+                .onChange(of: chat.agentSteps.count) { proxy.scrollTo("bottom") }
+                .onChange(of: showAgentSteps) { _, expanded in
+                    if expanded { proxy.scrollTo("agent-steps", anchor: .top) }
+                }
                 .onChange(of: chat.error) { proxy.scrollTo("bottom") }
                 .onChange(of: chat.proposal != nil) { proxy.scrollTo("bottom") }
             }
             if !editor.disclosed {
-                Text("送信時に指示・縮小画像・添付した参考画像・有効な補正値・マスクとクロップの設定・必要な明るさの集計を Codex 経由で OpenAI に送ります。新しいスレッドには直近3往復まで添えます。自動現像は最大\(editor.agentLimit)回送信して結果を適用します。")
+                Text("送信時に指示・縮小画像・添付した参考画像・有効な補正値・マスクとクロップの設定・必要な明るさの集計を Codex 経由で OpenAI に送ります。新しいスレッドには直近3往復まで添えます。自動現像の分析と再評価は合計最大\(editor.agentLimit)回です。Codex が採用した試作を適用します。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             if let modelIssue {
@@ -116,6 +153,7 @@ struct AssistantPanel: View {
     private var composer: some View {
         VStack(alignment: .leading, spacing: 6) {
             TextField(chat.reference == nil ? "写真の調整を依頼…" : "参考画像に近づける…", text: $chat.draft, axis: .vertical)
+                .accessibilityIdentifier("assistant-instruction")
                 .lineLimit(1...3).textFieldStyle(.plain).focused($focused)
                 .onKeyPress(.return, phases: .down) { event in
                     if let text = NSApp.keyWindow?.firstResponder as? NSTextView, text.hasMarkedText() {

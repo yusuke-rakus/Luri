@@ -31,7 +31,7 @@ private func pixel(_ image: CIImage, _ x: Int, _ y: Int = 240) -> [Float] {
 @Test @MainActor func opticsReviewAndHistory() async throws {
     let store = EditorStore(photo: Photo(URL(fileURLWithPath: "/test")), initialKelvin: 5200)
     let initial = store.current
-    var agent = DevelopmentAgent(original: initial, limit: 2, supportsProfile: true)
+    var agent = DevelopmentAgent(original: initial, limit: 3, supportsProfile: true)
     func proposal(radius: Double, unit: String = "px") throws -> AssistantReply {
         let items = Adjustment.opticsAndDetail.map { key -> [String: Any] in
             let value = key == .sharpRadius ? radius : key == .lensProfile ? 1.0 : 30.0
@@ -57,7 +57,8 @@ private func pixel(_ image: CIImage, _ x: Int, _ y: Int = 240) -> [Float] {
     let layers = try #require(payload["layers"] as? [[String: Double]])
     #expect(layers.last?.count == 19)
     #expect(layers.last?["シャープネス・半径"] == 2)
-    let final = try #require(try agent.evaluate(proposal(radius: 3)))
+    #expect(try agent.evaluate(proposal(radius: 3)) == nil)
+    let final = try #require(try agent.evaluate(.init(kind: .accept, message: "試作を確認済み", changes: [:])))
     #expect(store.apply(.addAI(final.changes)))
     let id = store.selected
     #expect(store.apply(.set(id, .sharpRadius, 4, .pixels)))
