@@ -116,16 +116,15 @@ package struct AssistantRequest: Sendable {
                                        crop.size.width/crop.source.width, crop.size.height/crop.source.height].map { $0 * 100 }
         }
         specs.append(maskSpec)
-        specs.append(["name": "不透明度", "min": 0, "max": 100, "default": 100, "unit": "%"])
-        specs.append(["name": "描画モード", "values": LayerBlend.allCases.map(\.rawValue), "unit": ""])
+        specs.append(["name": "適用量", "min": 0, "max": 100, "default": 100, "unit": "%"])
+
         let layers = try state.layers.filter(\.enabled).map { layer in
             var entries: [String: Any] = [:]
             for (key, value) in layer.values { entries[key.rawValue] = value }
             for (channel, points) in layer.curves { entries[channel.name] = points.map { ["x": $0.x, "y": $0.y] } }
             if !layer.style.global {
                 entries["マスク"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(layer.style.masks.map(MaskProposal.init)))
-                entries["不透明度"] = layer.style.opacity
-                entries["描画モード"] = layer.style.blend.rawValue
+                entries["適用量"] = layer.style.opacity
             }
             return entries
         }
@@ -160,9 +159,9 @@ package struct AssistantReply: Sendable {
             "type": "object", "additionalProperties": false, "required": ["x", "y"],
             "properties": ["x": ["type": "integer"], "y": ["type": "integer"]]
         ]
-        let names = Adjustment.allCases.map(\.rawValue) + CurveChannel.allCases.map(\.name) + ["マスク", "不透明度", "描画モード"]
+        let names = Adjustment.allCases.map(\.rawValue) + CurveChannel.allCases.map(\.name) + ["マスク", "適用量"]
         let valueTypes: [[String: Any]] = [["type": "number"], ["type": "array", "items": point],
-            MaskProposal.schema, ["type": "string", "enum": LayerBlend.allCases.map(\.rawValue)]]
+            MaskProposal.schema]
         let item: [String: Any] = [
             "type": "object", "additionalProperties": false, "required": ["name", "value", "unit"],
             "properties": ["name": ["type": "string", "enum": names],
@@ -197,17 +196,11 @@ package struct AssistantReply: Sendable {
                 style.masks.append(try mask.validated())
                 continue
             }
-            if name == "不透明度" {
+            if name == "適用量" {
                 guard unitName == "%", let value = entry["value"] as? NSNumber,
                       CFGetTypeID(value) != CFBooleanGetTypeID(), (0...100).contains(value.doubleValue)
                 else { throw AssistantFailure.invalid }
                 style.opacity = value.doubleValue
-                continue
-            }
-            if name == "描画モード" {
-                guard unitName.isEmpty, let value = entry["value"] as? String, let mode = LayerBlend(rawValue: value)
-                else { throw AssistantFailure.invalid }
-                style.blend = mode
                 continue
             }
             if let channel = CurveChannel.allCases.first(where: { $0.name == name }) {

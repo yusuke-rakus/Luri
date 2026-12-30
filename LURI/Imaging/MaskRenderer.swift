@@ -100,17 +100,9 @@ struct MaskRenderer {
 
     func composite(_ output: CIImage, over input: CIImage, style: LayerStyle, coverage: CIImage) -> CIImage {
         if style.global { return output }
-        let filter: String?
-        switch style.blend {
-        case .normal: filter = nil
-        case .multiply: filter = "CIMultiplyBlendMode"
-        case .screen: filter = "CIScreenBlendMode"
-        case .overlay: filter = "CIOverlayBlendMode"
-        }
-        let blended = filter.map { output.applyingFilter($0, parameters: [kCIInputBackgroundImageKey: input]) } ?? output
         let area = coverage.applyingFilter("CIExposureAdjust",
             parameters: [kCIInputEVKey: log2(max(0.000001, style.opacity/100))])
-        return blended.applyingFilter("CIBlendWithMask", parameters: [
+        return output.applyingFilter("CIBlendWithMask", parameters: [
             kCIInputBackgroundImageKey: input, kCIInputMaskImageKey: area]).cropped(to: bounds)
     }
 }

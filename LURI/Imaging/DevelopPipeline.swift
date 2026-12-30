@@ -133,9 +133,7 @@ struct DevelopPipeline {
                     for (prior, selection) in previous {
                         let moved = prior.warp(mask)
                         if let selection {
-                            var style = prior.style
-                            style.blend = .normal
-                            mask = masks.composite(moved, over: mask, style: style, coverage: selection)
+                            mask = masks.composite(moved, over: mask, style: prior.style, coverage: selection)
                         } else { mask = moved }
                     }
                     area = mask

@@ -19,11 +19,7 @@ private func field(_ color: CIColor = .red) -> CIImage {
     layer.style.opacity = 0
     #expect(sample(pipeline.render([layer])) == sample(input))
     layer.style.opacity = 100
-    for (mode, expected) in [(LayerBlend.multiply, 0.08), (.screen, 0.52), (.overlay, 0.16)] {
-        layer.style.blend = mode
-        #expect(abs(sample(pipeline.render([layer]))[0]-Float(expected)) < 0.005)
-    }
-    layer.style.blend = .normal
+    #expect(abs(sample(pipeline.render([layer]))[0]-0.4) < 0.002)
     layer.style.masks = [LayerMask(.linear)]
     layer.values = [.lensProfile: 1]
     let output = pipeline.render([layer])
@@ -45,7 +41,7 @@ private func field(_ color: CIColor = .red) -> CIImage {
     {"kind":"edit","message":"空","changes":[
     {"name":"マスク","unit":"","value":{"kind":"空","operation":"追加","inverted":false,"blur":1,"arguments":[]}},
     {"name":"マスク","unit":"","value":{"kind":"人物","operation":"減算","inverted":false,"blur":0,"arguments":[]}},
-    {"name":"不透明度","unit":"%","value":80},{"name":"描画モード","unit":"","value":"乗算"},
+    {"name":"適用量","unit":"%","value":80},
     {"name":"露出","unit":"EV","value":-1}]}
     """
     for (from, to) in [("減算","不明"),("80","101"),("[]","[10]"),("false","0"),("空","未対応")] {
@@ -60,6 +56,8 @@ private func field(_ color: CIColor = .red) -> CIImage {
     let request = try await AssistantRequest.make(image: patch(0.2), state: trial, histogram: nil,
                                                    instruction: "空", agent: agent)
     #expect(request.text.contains("減算") && !request.text.contains(store.selected.uuidString))
+    #expect(reply.style.summary.contains("適用量 80%"))
+    #expect(request.text.contains("適用量"))
     var revised = reply
     revised.style.opacity = 90
     #expect(try agent.evaluate(revised) == nil)
