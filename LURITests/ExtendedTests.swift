@@ -8,6 +8,21 @@ private func renderSample(_ image: CIImage, _ values: [Adjustment: Double], _ cu
     return sample(pipeline.render([AdjustmentLayer(values: values, curves: curves)]))
 }
 
+@Test func mixerComponents() {
+    #expect(MixerComponent.hue.keys == [
+        .redHue, .orangeHue, .yellowHue, .greenHue,
+        .aquaHue, .blueHue, .purpleHue, .magentaHue
+    ])
+    #expect(MixerComponent.saturation.keys == [
+        .redSaturation, .orangeSaturation, .yellowSaturation, .greenSaturation,
+        .aquaSaturation, .blueSaturation, .purpleSaturation, .magentaSaturation
+    ])
+    #expect(MixerComponent.lightness.keys == [
+        .redLightness, .orangeLightness, .yellowLightness, .greenLightness,
+        .aquaLightness, .blueLightness, .purpleLightness, .magentaLightness
+    ])
+}
+
 @Test func selectiveMixer() {
     let colors: [(CGFloat, CGFloat, CGFloat)] = [(0.8,0.2,0.2), (0.8,0.5,0.2), (0.8,0.8,0.2), (0.2,0.8,0.2),
                                                 (0.2,0.8,0.8), (0.2,0.2,0.8), (0.5,0.2,0.8), (0.8,0.2,0.65)]

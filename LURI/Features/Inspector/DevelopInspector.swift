@@ -19,7 +19,7 @@ struct DevelopInspector: View {
     @ViewState private var denoising = false
     @ViewState private var lens = false
     @ViewState private var film = false
-    @ViewState private var band = MixerBand.red
+    @ViewState private var mixerComponent = MixerComponent.hue
     @ViewState private var mono = false
     @ViewState private var calibration = false
     @ViewState private var glow = false
@@ -72,12 +72,13 @@ struct DevelopInspector: View {
                     Divider()
                     adjustments("質感", [.texture, .clarity, .dehaze, .structure, .softness], store, $detail)
                     Divider()
-                    adjustments("カラーミキサー", band.keys, store, $mixer) {
-                        Picker("対象色", selection: $band) {
-                            ForEach(MixerBand.allCases, id: \.self) { color in
-                                Text(color.rawValue).tag(color)
+                    adjustments("カラーミキサー", mixerComponent.keys, store, $mixer) {
+                        Picker("調整項目", selection: $mixerComponent) {
+                            ForEach(MixerComponent.allCases, id: \.self) { component in
+                                Text(component.title).tag(component)
                             }
                         }
+                        .labelsHidden().pickerStyle(.segmented)
                     }
                     Divider()
                     adjustments("トーンカーブ", Adjustment.regions, store, $curves) {

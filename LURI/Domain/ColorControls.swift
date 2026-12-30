@@ -22,6 +22,22 @@ package enum MixerBand: String, CaseIterable, Sendable {
     }
 }
 
+package enum MixerComponent: Int, CaseIterable {
+    case hue, saturation, lightness
+
+    package var title: String {
+        switch self {
+        case .hue: "色相"
+        case .saturation: "彩度"
+        case .lightness: "輝度"
+        }
+    }
+
+    package var keys: [Adjustment] {
+        MixerBand.allCases.map { $0.keys[rawValue] }
+    }
+}
+
 package enum CurveChannel: String, CaseIterable, Sendable, Codable {
     case rgb = "RGB", red = "レッド", green = "グリーン", blue = "ブルー"
 
