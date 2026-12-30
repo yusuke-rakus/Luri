@@ -202,7 +202,14 @@ package enum Adjustment: String, CaseIterable, Sendable {
     }
 
     package static let regions: [Self] = [.curveHighlights, .curveLights, .curveDarks, .curveShadows]
-    package var label: String { self == .scale ? "拡大・縮小" : String(rawValue.split(separator: "・").last!) }
+    private static let mixerLabels = Dictionary(uniqueKeysWithValues: MixerBand.allCases.flatMap { band in
+        band.keys.map { ($0, band.rawValue) }
+    })
+
+    package var label: String {
+        if let color = Self.mixerLabels[self] { return color }
+        return self == .scale ? "拡大・縮小" : String(rawValue.split(separator: "・").last!)
+    }
 
     package enum Unit: String, Sendable { case ev = "EV", relative = "", kelvin = "K", degrees = "°", percent = "%", pixels = "px", count = "本" }
 

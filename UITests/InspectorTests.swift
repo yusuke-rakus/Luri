@@ -3,7 +3,7 @@ import XCTest
 
 final class InspectorTests: XCTestCase {
     @MainActor
-    func testLayerAmount() throws {
+    func testMixer() throws {
         continueAfterFailure = false
         let path = try XCTUnwrap(ProcessInfo.processInfo.environment["LURI_UI_DIR"])
         let directory = URL(filePath: path, directoryHint: .isDirectory)
@@ -17,12 +17,29 @@ final class InspectorTests: XCTestCase {
         addTeardownBlock { @MainActor in app.terminate() }
         let window = app.windows["editor"]
         XCTAssertTrue(window.staticTexts["LURI"].waitForExistence(timeout: 5))
-        let amount = window.sliders["適用量"]
-        XCTAssertTrue(amount.waitForExistence(timeout: 15))
+        window.disclosureTriangles["カラーミキサー"].click()
+        let saturation = window.radioButtons["彩度"]
+        XCTAssertTrue(saturation.waitForExistence(timeout: 5))
+        saturation.click()
+        let red = window.sliders["レッド・彩度"]
+        XCTAssertTrue(red.waitForExistence(timeout: 5))
+        // The custom mixer track exposes a value but no AXOrientation for adjust(toNormalizedSliderPosition:).
+        red.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5)).click()
+        let adjustedSaturation = red.normalizedSliderPosition
+        XCTAssertGreaterThan(adjustedSaturation, 0.5)
+        window.radioButtons["輝度"].click()
+        let lightness = window.sliders["レッド・輝度"]
+        XCTAssertEqual(lightness.normalizedSliderPosition, 0.5, accuracy: 0.01)
+        lightness.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.5)).click()
+        let adjustedLightness = lightness.normalizedSliderPosition
+        XCTAssertLessThan(adjustedLightness, 0.5)
+        window.radioButtons["色相"].click()
+        XCTAssertEqual(window.sliders["レッド・色相"].normalizedSliderPosition, 0.5, accuracy: 0.01)
+        window.radioButtons["彩度"].click()
+        XCTAssertEqual(red.normalizedSliderPosition, adjustedSaturation)
+        XCTAssertEqual(window.sliders["オレンジ・彩度"].normalizedSliderPosition, 0.5, accuracy: 0.01)
+        window.radioButtons["輝度"].click()
+        XCTAssertEqual(lightness.normalizedSliderPosition, adjustedLightness)
 
-        amount.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)).click()
-        XCTAssertTrue((0.5...0.7).contains(amount.normalizedSliderPosition))
-        app.typeKey("z", modifierFlags: .command)
-        XCTAssertEqual(amount.normalizedSliderPosition, 1, accuracy: 0.01)
     }
 }
