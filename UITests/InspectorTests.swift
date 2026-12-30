@@ -17,6 +17,8 @@ final class InspectorTests: XCTestCase {
         addTeardownBlock { @MainActor in app.terminate() }
         let window = app.windows["editor"]
         XCTAssertTrue(window.staticTexts["LURI"].waitForExistence(timeout: 5))
+        XCTAssertTrue(window.staticTexts["基本補正"].exists)
+        XCTAssertTrue(window.staticTexts["色調・トーン"].exists)
         window.disclosureTriangles["カラーミキサー"].click()
         let saturation = window.radioButtons["彩度"]
         XCTAssertTrue(saturation.waitForExistence(timeout: 5))
