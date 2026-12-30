@@ -17,8 +17,30 @@ struct LibraryView: View {
     @ObservedObject private var injection = HotReload.shared
     #endif
 
+    private static let appIcon: NSImage = {
+        #if DEBUG
+        // Xcode runs the SwiftPM executable without the app bundle.
+        let source = URL(filePath: #filePath).deletingLastPathComponent()
+        if let icon = NSImage(contentsOf: source.appending(path: "../../../Resources/LURIIcon.png")) {
+            return icon
+        }
+        #endif
+        return NSApp.applicationIconImage
+    }()
+
     var body: some View {
         VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Image(nsImage: Self.appIcon)
+                    .resizable()
+                    .frame(width: 32, height: 32)
+                    .accessibilityHidden(true)
+                Text("LURI").font(.title2.bold())
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.top, 12)
+
             HStack {
                 Text("フォルダ").font(.headline)
                 Spacer()
