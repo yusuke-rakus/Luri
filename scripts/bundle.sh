@@ -9,6 +9,10 @@ case "$action" in
     parent="$PWD/.build"
     identifier="$identifier.dev"
     ;;
+  ui-test)
+    parent=${2:?}
+    identifier="$identifier.uitest.$(uuidgen)"
+    ;;
   install|start)
     parent="${LURI_APPLICATIONS_DIR:-/Applications}"
     [[ "$parent" == /* && -d "$parent" && -w "$parent" && ! -L "$parent" ]] ||
