@@ -57,6 +57,12 @@ final class InspectorTests: XCTestCase {
         waitForTitle("b.jpg")
         XCTAssertTrue(preview.waitForExistence(timeout: 5))
         XCTAssertFalse(forward.isEnabled)
+
+        // Scrolling the photo with a mouse wheel must leave the browsing history unchanged.
+        preview.scroll(byDeltaX: 0, deltaY: 20)
+        XCTAssertEqual(window.title, "b.jpg")
+        XCTAssertTrue(back.isEnabled)
+        XCTAssertFalse(forward.isEnabled)
     }
 
     @MainActor

@@ -116,6 +116,27 @@ private func settle(_ editor: Editor) async throws {
     #expect(BrowsingDirection(scrollX: 0, scrollY: 0) == nil)
 }
 
+@Test func browsingSwipeReadinessFollowsDistanceAndReversal() {
+    var back = BrowsingSwipe(direction: .back)
+    back.advance(by: 28)
+    #expect(back.progress == 0.5 && !back.isReady)
+    back.advance(by: 27)
+    #expect(back.progress < 1 && !back.isReady)
+    back.advance(by: 1)
+    #expect(back.progress == 1 && back.isReady)
+    back.advance(by: 20)
+    #expect(back.progress == 1 && back.isReady)
+    back.advance(by: -21)
+    #expect(back.progress < 1 && !back.isReady)
+
+    var forward = BrowsingSwipe(direction: .forward)
+    forward.advance(by: 56)
+    #expect(forward.progress == 0 && !forward.isReady)
+    forward.advance(by: -112)
+    #expect(forward.progress == 1 && forward.isReady)
+    #expect(BrowsingSwipe(direction: .forward, completed: true).isReady)
+}
+
 @Test @MainActor func browsingHistory() async throws {
     let dir = try temporaryFolder()
     defer { try? FileManager.default.removeItem(at: dir) }
