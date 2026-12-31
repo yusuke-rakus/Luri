@@ -21,7 +21,7 @@ struct LibraryView: View {
         #if DEBUG
         // Xcode runs the SwiftPM executable without the app bundle.
         let source = URL(filePath: #filePath).deletingLastPathComponent()
-        if let icon = NSImage(contentsOf: source.appending(path: "../../../Resources/LURIIcon.png")) {
+        if let icon = NSImage(contentsOf: source.appending(path: "../../../Resources/LuriAppIcon.png")) {
             return icon
         }
         #endif
@@ -33,9 +33,11 @@ struct LibraryView: View {
             HStack(spacing: 8) {
                 Image(nsImage: Self.appIcon)
                     .resizable()
-                    .frame(width: 32, height: 32)
+                    .frame(width: 24, height: 24)
                     .accessibilityHidden(true)
-                Text("LURI").font(.title2.bold())
+                Text("Luri")
+                    .font(.custom("HelveticaNeue-Bold", size: 20, relativeTo: .title3))
+                    .foregroundStyle(.primary.opacity(0.8))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16)
