@@ -16,7 +16,7 @@ final class InspectorTests: XCTestCase {
         app.open(directory.appending(path: "sample.jpg"))
         addTeardownBlock { @MainActor in app.terminate() }
         let window = app.windows["editor"]
-        XCTAssertTrue(window.staticTexts["LURI"].waitForExistence(timeout: 5))
+        XCTAssertTrue(window.staticTexts["Luri"].waitForExistence(timeout: 5))
         XCTAssertTrue(window.staticTexts["基本補正"].exists)
         XCTAssertTrue(window.staticTexts["色調・トーン"].exists)
         let amount = window.sliders["適用量"]
