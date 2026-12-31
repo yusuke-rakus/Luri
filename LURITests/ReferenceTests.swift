@@ -59,6 +59,25 @@ private final class ReferenceProtocol: URLProtocol, @unchecked Sendable {
     await #expect(throws: ReferenceError.image) {
         try await ReferenceLoader.fetch(page, imageOnly: true, config: config)
     }
+    await #expect(throws: ReferenceError.size) {
+        try await ReferenceLoader.fetch(url, imageOnly: true, config: config, maxImageBytes: 32)
+    }
+}
+
+@Test func referenceURLInChatAndCandidateValidation() throws {
+    let url = "https://example.org/gallery?private=123"
+    let text = "この見本に寄せて（\(url)）。"
+    #expect(ReferenceLoader.messageLinks(text).map(\.absoluteString) == [url])
+    #expect(!ReferenceLoader.instruction(text).contains("private"))
+    #expect(ReferenceLoader.instruction(url) == "この参考画像に近づけて")
+    #expect(ReferenceLoader.messageLinks("example.org").isEmpty)
+    let reply = try AssistantReply.parseReference(#"{"kind":"reference","message":"影が近い","candidate":2}"#, count: 2)
+    #expect(reply.kind == .reference && reply.candidate == 2)
+    for candidate in ["0", "3", "true", "1.5"] {
+        #expect(throws: AssistantFailure.invalid) {
+            try AssistantReply.parseReference(#"{"kind":"reference","message":"影が近い","candidate":\#(candidate)}"#, count: 2)
+        }
+    }
 }
 
 @Test func invalidReferences() throws {

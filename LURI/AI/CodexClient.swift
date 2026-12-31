@@ -146,7 +146,8 @@ package actor CodexClient: AssistantClient {
                 マスク座標はジオメトリ前。全層合成後に層順でジオメトリ、最後にクロップ。正の回転は時計回り、Xは右、Yは下。全体の構図修正はマスクなしで行う。
                 部分補正は同じchangesに補正とマスクを指定。例 {"name":"マスク","unit":"","value":{"kind":"空","operation":"追加","inverted":false,"blur":0,"arguments":[]}}。マスクだけは複数可。追加・減算・交差を順に処理。反転はinverted、blurは長辺の0〜10%。再評価でも残すマスクを必ず再指定。
                 argumentsは自動選択なら[]、色範囲は[色相0〜359,許容角1〜180]、輝度範囲・奥行き範囲は[下限,上限]の0〜100（暗→明、近→遠）。線形は[始点X,Y,終点X,Y]、円形は[中心X,Y,外周X,Y]、ブラシは[半径0.1〜50,点X,Y,...]。座標はクロップ前の左上から右下へ0〜100%。visibleXYWHは表示中の枠。レイヤー全体の適用量は%。
-                autoDevelop.pass=1 では被写体、明暗、色を分析する。補正依頼なら指示から仕上がりの目標を定め、補正を提案する。仕上がりの指定が曖昧でも自分で判断し質問しない。説明を求められた場合は explanation で答える。
+                referenceCandidates がある回は候補選択だけを行う。画像の1枚目は現像対象、続く画像は referenceCandidates のID順。依頼に沿う候補が明確なら reference とその candidate ID、候補の違いで仕上がりが大きく変わるなら一問だけ question と candidate=0 を返す。message には選択理由または候補番号と違いを書く。この回は補正値を返さない。候補選択後の回は最新の入力画像だけを参照する。
+                autoDevelop.pass=1 では被写体、明暗、色を分析する。補正依頼なら指示から仕上がりの目標を定め、補正を提案する。指示が明確なら質問せず、回答によって仕上がりが大きく変わるときに限り question で一問聞く。見本を変更する指示も尊重する。説明を求められた場合は explanation で答える。
                 pass が2以上なら最新の画像は直前の試作を反映済み。目標と比較して再評価する。layers の末尾のみが試作層。改善するなら edit の changes に試作層を置き換える全補正値を返す。差分を加算しない。残す値も含める。
                 試作を適用するには、反映後の画像を確認してから accept と空の changes を返す。初回は accept 不可。accept の message には画像で確認できた効果を書く。試作を破棄するときは explanation。pass=limit では accept または explanation で終了し、新しい edit は返さない。
                 RAW色温度のみ目標K。parametersの項目、範囲、単位を厳守しマスク以外の項目を重複させない。
@@ -225,9 +226,14 @@ package actor CodexClient: AssistantClient {
             if let reference = request.reference {
                 inputs.append(["type": "image", "url": "data:image/jpeg;base64," + reference.jpeg.base64EncodedString()])
             }
+            for candidate in request.referenceCandidates {
+                inputs.append(["type": "image", "url": "data:image/jpeg;base64," + candidate.jpeg.base64EncodedString()])
+            }
+            let candidateCount = request.referenceCandidates.count
+            let schema = candidateCount == 0 ? AssistantReply.schema : AssistantReply.referenceSchema(count: candidateCount)
             let result = try await call("turn/start", ["threadId": thread, "input": inputs,
                                                        "model": settings.model, "effort": settings.effort, "summary": "auto",
-                                                       "environments": [], "outputSchema": AssistantReply.schema])
+                                                       "environments": [], "outputSchema": schema])
             guard let id = (result["turn"] as? Object)?["id"] as? String else { throw AssistantFailure.invalid }
             turn = (thread, id)
             var answer: String?
@@ -241,6 +247,7 @@ package actor CodexClient: AssistantClient {
                    end["id"] as? String == id {
                     guard end["status"] as? String == "completed" else { throw Self.failure(end["error"]) }
                     guard let answer else { throw AssistantFailure.invalid }
+                    if candidateCount > 0 { return try AssistantReply.parseReference(answer, count: candidateCount) }
                     return try AssistantReply.parse(answer, raw: request.raw)
                 }
                 guard params["turnId"] as? String == id else { continue }

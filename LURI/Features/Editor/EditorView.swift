@@ -12,6 +12,11 @@ struct EditorView: View {
     @ViewState private var panelHeight: CGFloat = 285
     @ViewState private var availableHeight: CGFloat = 600
     @ViewState private var dragStart: CGFloat?
+    @ViewState private var hoveringAssistantResize = false
+
+    private var assistantIsVisible: Bool {
+        editor.showAssistant && editor.gridGroup == nil && editor.chat != nil && editor.store != nil
+    }
 
     #if DEBUG
     @ObservedObject private var injection = HotReload.shared
@@ -27,7 +32,7 @@ struct EditorView: View {
                 .navigationSubtitle("")
             } else {
                 NavigationSplitView(columnVisibility: $editor.sidebar) {
-            LibraryView(editor: editor, dropTitle: dropTitle, drag: $folderDrag)
+            LibraryView(editor: editor, dropTitle: assistantIsVisible ? nil : dropTitle, drag: $folderDrag)
                 .navigationSplitViewColumnWidth(min: 190, ideal: 220, max: 380)
                 .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
                 .sidebarToggleStyle()
@@ -151,7 +156,7 @@ struct EditorView: View {
         .frame(minWidth: 600, minHeight: 400)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { editor.resize($0) }
         .overlay {
-            if dropTitle != nil {
+            if !assistantIsVisible, dropTitle != nil {
                 RoundedRectangle(cornerRadius: 16).strokeBorder(appearance.accentColor(for: colorScheme), lineWidth: 3)
                     .allowsHitTesting(false)
             }
@@ -173,8 +178,14 @@ struct EditorView: View {
                 .accessibilityHidden(true)
             }
         }
-        .dropDestination(for: URL.self) { urls, _ in editor.add(urls); dropTitle = nil }
+        .dropDestination(for: URL.self, isEnabled: !assistantIsVisible) { urls, _ in
+            guard !assistantIsVisible else { return }
+            editor.add(urls)
+            dropTitle = nil
+        }
+        .onChange(of: assistantIsVisible) { dropTitle = nil }
         .onDropSessionUpdated { session in
+            guard !assistantIsVisible else { return }
             if session.phase == .entering {
                 let files = NSPasteboard(name: .drag).readObjects(forClasses: [NSURL.self]) as? [URL] ?? []
                 if files.contains(where: \.hasDirectoryPath) { dropTitle = "フォルダを追加" }
@@ -372,6 +383,8 @@ struct EditorView: View {
                             Divider()
                             Capsule().fill(.secondary).frame(width: 36, height: 3)
                         }.frame(height: 12).contentShape(Rectangle())
+                        .onHover(perform: updateAssistantResizeCursor)
+                        .onDisappear { updateAssistantResizeCursor(false) }
                         .gesture(DragGesture(coordinateSpace: .global).onChanged { drag in
                             if dragStart == nil { dragStart = height }
                             panelHeight = min(limit, max(205, (dragStart ?? height) - drag.translation.height))
@@ -389,5 +402,11 @@ struct EditorView: View {
                 bg
             }
         }
+    }
+
+    private func updateAssistantResizeCursor(_ inside: Bool) {
+        guard hoveringAssistantResize != inside else { return }
+        hoveringAssistantResize = inside
+        if inside { NSCursor.resizeUpDown.push() } else { NSCursor.pop() }
     }
 }

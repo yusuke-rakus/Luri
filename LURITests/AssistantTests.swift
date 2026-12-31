@@ -131,6 +131,44 @@ func assistantLive() async throws {
     await client.shutdown()
 }
 
+@Test(.enabled(if: ProcessInfo.processInfo.environment["LURI_TEST_CODEX_URL"] != nil))
+func assistantReferenceLive() async throws {
+    let address = try #require(ProcessInfo.processInfo.environment["LURI_TEST_CODEX_URL"])
+    let url = try #require(URL(string: address))
+    guard case .page(let candidates) = try await ReferenceLoader.link(url), let candidate = candidates.first,
+          case .image(let reference) = try await ReferenceLoader.link(candidate, imageOnly: true) else {
+        Issue.record("Expected a public page with an image candidate")
+        return
+    }
+    let client = CodexClient()
+    let conversation = UUID()
+    let state = Development(initialKelvin: nil, layers: [AdjustmentLayer()])
+    var agent = DevelopmentAgent(original: state, limit: 2)
+    let source = chart()
+    let comparisonGoal = "候補1は透過PNGの作例、候補2は赤い合成画像です。見本には透過PNGの作例を選んでください。"
+    var comparison = try await AssistantRequest.make(image: source, state: state, histogram: nil,
+                                                      instruction: comparisonGoal, agent: agent)
+    comparison.referenceCandidates = [reference, try ReferenceImage(data: comparison.jpeg)]
+    let choice = try await client.send(comparison, conversation: conversation) { _ in }
+    #expect(choice.kind == .reference && choice.candidate == 1)
+    let instruction = "選んだ見本を参考にする現像の動作確認です。露出だけ -2 EV の試作を提案し、再評価で暗くなったことを確認できたら採用してください。"
+    let request = try await AssistantRequest.make(image: source, state: state, histogram: nil,
+                                                  instruction: instruction, agent: agent, reference: reference)
+    let trial = try await client.send(request, conversation: conversation) { _ in }
+    guard try agent.evaluate(trial) == nil else {
+        Issue.record("Expected a trial after selecting the reference")
+        return
+    }
+    let preview = agent.preview
+    var pipeline = DevelopPipeline(source)
+    let review = try await AssistantRequest.make(image: pipeline.render(preview.layers), state: preview, histogram: nil,
+                                                 instruction: instruction, agent: agent, reference: reference)
+    let adopted = try await client.send(review, conversation: conversation) { _ in }
+    #expect(adopted.kind == .accept)
+    #expect(try agent.evaluate(adopted)?.changes == [.exposure: -2])
+    await client.shutdown()
+}
+
 /// In-memory JSON-RPC peer. Exercise the real preflight and wire format without starting a CLI.
 private final class Peer: CodexTransport {
     let directory = URL(filePath: "/mock")

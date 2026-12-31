@@ -1,6 +1,49 @@
 import Foundation
 import SQLite3
 
+package struct DevelopmentFollowUp: Codable, Equatable, Sendable {
+    package struct Choice: Codable, Equatable, Sendable {
+        package let title: String
+        package let reference: UUID?
+        package let url: URL?
+
+        package init(title: String, reference: UUID? = nil, url: URL? = nil) {
+            self.title = title
+            self.reference = reference
+            self.url = url
+        }
+    }
+
+    package let goal: String
+    package let reference: UUID?
+    package let question: String
+    package let choices: [Choice]
+
+    package init(goal: String, reference: UUID?, question: String, choices: [Choice]) {
+        self.goal = goal
+        self.reference = reference
+        self.question = question
+        self.choices = choices
+    }
+}
+
+package struct DevelopmentResult: Codable, Equatable, Sendable {
+    package enum State: String, Codable, Sendable {
+        case applied = "現像を適用しました"
+        case held = "適用保留"
+        case unchanged = "変更なし"
+        case awaitingAnswer = "回答待ち"
+    }
+
+    package let state: State
+    package let reference: UUID?
+
+    package init(_ state: State, reference: UUID?) {
+        self.state = state
+        self.reference = reference
+    }
+}
+
 package struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
     package enum Role: String, Codable, Sendable { case user, assistant, notice }
     package let id: UUID
@@ -9,14 +52,19 @@ package struct ChatMessage: Codable, Identifiable, Equatable, Sendable {
     package let layer: UUID?
     package let date: Date
     package let reference: ReferenceImage?
+    package let followUp: DevelopmentFollowUp?
+    package let result: DevelopmentResult?
 
-    package init(_ text: String, role: Role, layer: UUID? = nil, reference: ReferenceImage? = nil) {
+    package init(_ text: String, role: Role, layer: UUID? = nil, reference: ReferenceImage? = nil,
+                 followUp: DevelopmentFollowUp? = nil, result: DevelopmentResult? = nil) {
         id = UUID()
         date = Date()
         self.text = text
         self.role = role
         self.layer = layer
         self.reference = reference
+        self.followUp = followUp
+        self.result = result
     }
 }
 

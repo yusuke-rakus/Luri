@@ -44,6 +44,8 @@ package struct DevelopmentAgent: Sendable {
         case .explanation, .question:
             guard reply.isEmpty, reply.style.global else { throw AssistantFailure.invalid }
             return reply
+        case .reference:
+            throw AssistantFailure.invalid
         }
     }
 }

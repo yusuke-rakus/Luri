@@ -41,6 +41,7 @@ package struct AssistantRequest: Sendable {
     let raw: Bool
     var context: [[String: String]] = []
     var reference: ReferenceImage?
+    package var referenceCandidates: [ReferenceImage] = []
     package var inference = InferenceSettings()
 
     // Only complete exchanges. Do not forward status messages, layer IDs or timestamps.
@@ -48,19 +49,21 @@ package struct AssistantRequest: Sendable {
         var pairs: [[String: String]] = []
         for i in messages.indices.reversed() where i > 0 && messages[i].role == .assistant {
             guard messages[i - 1].role == .user else { continue }
-            pairs.append(["user": String(messages[i - 1].text.prefix(1000)),
-                          "assistant": String(messages[i].text.prefix(1000))])
+            pairs.append(["user": String(ReferenceLoader.withoutLinks(messages[i - 1].text, replacement: "[参考リンク]").prefix(1000)),
+                          "assistant": String(ReferenceLoader.withoutLinks(messages[i].text, replacement: "[参考リンク]").prefix(1000))])
             if pairs.count == 3 { break }
         }
         return pairs.reversed()
     }
 
     func inputText(newThread: Bool) throws -> String {
-        guard newThread, !context.isEmpty else { return text }
+        let includeContext = newThread && !context.isEmpty
+        guard includeContext || !referenceCandidates.isEmpty else { return text }
         guard var payload = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else {
             throw AssistantFailure.invalid
         }
-        payload["recentConversation"] = context
+        if includeContext { payload["recentConversation"] = context }
+        if !referenceCandidates.isEmpty { payload["referenceCandidates"] = Array(1...referenceCandidates.count) }
         return String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self)
     }
 
@@ -151,13 +154,14 @@ package struct AssistantRequest: Sendable {
 }
 
 package struct AssistantReply: Sendable {
-    package enum Kind: String, Sendable { case edit, accept, explanation, question }
+    package enum Kind: String, Sendable { case edit, accept, explanation, question, reference }
     package let kind: Kind
     package let message: String
     package let changes: [Adjustment: Double]
 
     package var style = LayerStyle()
     package var curves: Curves = [:]
+    package var candidate: Int? = nil
     package var isEmpty: Bool { changes.isEmpty && curves.isEmpty }
 
     static var schema: [String: Any] {
@@ -179,9 +183,26 @@ package struct AssistantReply: Sendable {
                                "message": ["type": "string"], "changes": ["type": "array", "items": item]]]
     }
 
+    static func referenceSchema(count: Int) -> [String: Any] {
+        ["type": "object", "additionalProperties": false, "required": ["kind", "message", "candidate"],
+         "properties": ["kind": ["type": "string", "enum": ["reference", "question"]],
+                        "message": ["type": "string"], "candidate": ["type": "integer", "enum": Array(0...count)]]]
+    }
+
+    static func parseReference(_ text: String, count: Int) throws -> Self {
+        guard let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+              object.count == 3, let name = object["kind"] as? String, let kind = Kind(rawValue: name),
+              let message = object["message"] as? String, !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let number = object["candidate"] as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+              let candidate = Int(exactly: number.doubleValue),
+              (kind == .question && candidate == 0) || (kind == .reference && (1...count).contains(candidate))
+        else { throw AssistantFailure.invalid }
+        return Self(kind: kind, message: message, changes: [:], candidate: candidate == 0 ? nil : candidate)
+    }
+
     static func parse(_ text: String, raw: Bool) throws -> Self {
         guard let obj = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
-              obj.count == 3, let type = obj["kind"] as? String, let kind = Kind(rawValue: type),
+              obj.count == 3, let type = obj["kind"] as? String, let kind = Kind(rawValue: type), kind != .reference,
               let message = obj["message"] as? String, !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               let entries = obj["changes"] as? [[String: Any]], kind == .edit || entries.isEmpty
         else { throw AssistantFailure.invalid }
