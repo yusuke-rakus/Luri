@@ -8,6 +8,7 @@ final class Editor {
     var copiedLayer: AdjustmentLayer?
     let saves: SaveQueue
     let assistant: any AssistantClient
+    private let loadReference: Conversation.LoadReference
     var showAssistant = false {
         didSet { if !showAssistant { chat?.releaseHistory() } }
     }
@@ -57,15 +58,20 @@ final class Editor {
         didSet { defaults.set(agentLimit, forKey: "agentLimit") }
     }
 
-    func send(retry: Bool = false) {
+    func send(retry: Bool = false, choice: Int? = nil) {
         guard crop == nil, let store, let chat, chat.ready, let renderer, let resolvedInference else { return }
         let stats = analyzedState?.revision == store.current.revision ? histogram : nil
-        let text = (retry ? chat.retry ?? "" : chat.draft).trimmingCharacters(in: .whitespacesAndNewlines)
+        let text: String
+        if let choice, let followUp = chat.followUp, followUp.choices.indices.contains(choice) {
+            text = followUp.choices[choice].title
+        } else {
+            text = (retry ? chat.retry ?? "" : chat.draft).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
         guard !text.isEmpty else { return }
         if !retry { chat.retry = nil }
         disclosed = true
         chat.start(text, editor: self, store: store, renderer: renderer, histogram: stats, client: assistant,
-                   inference: resolvedInference, agentLimit: agentLimit)
+                   inference: resolvedInference, agentLimit: agentLimit, choice: choice, loadReference: loadReference)
     }
     var exportTask: Task<Void, Never>?
     var exported: URL?
@@ -341,10 +347,12 @@ final class Editor {
     }
 
     init(defaults: UserDefaults = .standard, repository: EditRepository = EditRepository(),
-         assistant: any AssistantClient = CodexClient(), libraryRepository: LibraryRepository? = nil) {
+         assistant: any AssistantClient = CodexClient(), libraryRepository: LibraryRepository? = nil,
+         loadReference: @escaping Conversation.LoadReference = { try await ReferenceLoader.link($0, imageOnly: $1) }) {
         inference = InferenceSettings(model: defaults.string(forKey: "assistantModel"),
                                       effort: defaults.string(forKey: "assistantEffort"))
         self.assistant = assistant
+        self.loadReference = loadReference
         self.libraryRepository = libraryRepository
         saves = SaveQueue(repository)
         self.defaults = defaults

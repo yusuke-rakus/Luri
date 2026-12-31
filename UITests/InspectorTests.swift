@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import XCTest
 
@@ -160,11 +161,15 @@ final class InspectorTests: XCTestCase {
             return XCTFail("UIテスト専用のアプリを指定してください")
         }
         let app = XCUIApplication(url: url)
+        app.launch()
         app.open(directory.appending(path: "sample.jpg"))
         addTeardownBlock { @MainActor in app.terminate() }
         let window = app.windows["editor"]
         XCTAssertTrue(window.staticTexts["Luri"].waitForExistence(timeout: 5))
-        XCTAssertTrue(window.staticTexts["基本補正"].exists)
+        let photo = window.buttons.matching(identifier: "sample.jpg").firstMatch
+        XCTAssertTrue(photo.waitForExistence(timeout: 15))
+        photo.click()
+        XCTAssertTrue(window.staticTexts["基本補正"].waitForExistence(timeout: 15))
         XCTAssertTrue(window.staticTexts["色調・トーン"].exists)
         let amount = window.sliders["適用量"]
         XCTAssertTrue(amount.waitForExistence(timeout: 15))
@@ -243,24 +248,120 @@ final class InspectorTests: XCTestCase {
         assistant.click()
         let input = window.descendants(matching: .any)["assistant-instruction"]
         XCTAssertTrue(input.waitForExistence(timeout: 5))
+        let modelControls = window.buttons["モデルと推論強度"]
+        XCTAssertTrue(modelControls.waitForExistence(timeout: 5))
+        modelControls.click()
+        for y in [0.25, 0.75] {
+            let control = app.buttons["assistant-model-selection"]
+            XCTAssertTrue(control.waitForExistence(timeout: 5))
+            control.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: y)).click()
+            let model = app.buttons["UI Test"]
+            XCTAssertTrue(model.waitForExistence(timeout: 5))
+            model.click()
+            XCTAssertTrue(control.waitForExistence(timeout: 5))
+        }
+        modelControls.click()
         input.click()
         input.typeText("Brighten the shadows")
         let send = window.buttons["送信"]
         XCTAssertTrue(send.isEnabled)
         send.click()
-        let undo = window.buttons["元に戻す"]
-        XCTAssertTrue(undo.waitForExistence(timeout: 15))
-        let layer = window.checkBoxes.matching(NSPredicate(format: "label MATCHES %@", #"2\s+AI"#)).firstMatch
-        XCTAssertTrue(layer.exists)
-        let progress = window.buttons["自動現像の経過"]
+        let stop = window.buttons["停止"]
+        XCTAssertTrue(stop.waitForExistence(timeout: 5))
+        XCTAssertFalse(send.exists)
+        let progressRows = window.buttons.matching(identifier: "assistant-progress")
+        let progress = progressRows.firstMatch
+        XCTAssertTrue(progress.waitForExistence(timeout: 5))
+        progress.click()
+        XCTAssertTrue(window.descendants(matching: .any)["assistant-summary-2"].waitForExistence(timeout: 5))
+        XCTAssertTrue(stop.exists)
+        capture(window, "AssistantProcessing")
+        progress.click()
+
+        let result = window.staticTexts["現像を適用しました"]
+        XCTAssertTrue(result.waitForExistence(timeout: 15))
+        XCTAssertTrue(send.waitForExistence(timeout: 5))
+        XCTAssertEqual(progress.label, "作業内容")
+        XCTAssertLessThan(progress.frame.midY, result.frame.midY)
+        XCTAssertFalse(window.buttons["元に戻す"].exists)
+        XCTAssertFalse(window.buttons["元の写真と比較"].exists)
+        let aiLayers = window.checkBoxes.matching(NSPredicate(format: "label MATCHES %@", #"\d+\s+AI"#))
+        XCTAssertEqual(aiLayers.count, 1)
         progress.click()
         XCTAssertTrue(window.descendants(matching: .any)["assistant-reason-1"].waitForExistence(timeout: 5))
         XCTAssertTrue(window.descendants(matching: .any)["assistant-summary-2"].exists)
         capture(window, "AssistantReview")
         progress.click()
-        undo.click()
-        XCTAssertTrue(undo.waitForNonExistence(timeout: 5))
-        XCTAssertFalse(layer.exists)
+
+        input.click()
+        input.typeText("Brighten the photo again")
+        send.click()
+        XCTAssertTrue(stop.waitForExistence(timeout: 5))
+        stop.click()
+        XCTAssertTrue(send.waitForExistence(timeout: 5))
+        XCTAssertTrue(window.staticTexts["停止しました。"].waitForExistence(timeout: 5))
+        XCTAssertEqual(progressRows.count, 2)
+        XCTAssertEqual(aiLayers.count, 1)
+    }
+
+    @MainActor
+    func testReferencePageQuestionSurvivesRelaunch() throws {
+        continueAfterFailure = false
+        let path = try XCTUnwrap(ProcessInfo.processInfo.environment["LURI_UI_DIR"])
+        let directory = URL(filePath: path, directoryHint: .isDirectory)
+        let url = directory.appending(path: "LURI.app")
+        let identifier = try XCTUnwrap(Bundle(url: url)?.bundleIdentifier)
+        guard identifier.hasPrefix("com.yusukematsumoto.luri.uitest.") else {
+            return XCTFail("UIテスト専用のアプリを指定してください")
+        }
+        let photo = directory.appending(path: "reference-chat.jpg")
+        let app = XCUIApplication(url: url)
+        app.launchEnvironment["LURI_UI_TEST_ASSISTANT"] = "1"
+        app.launch()
+        addTeardownBlock { @MainActor in app.terminate() }
+        app.open(photo)
+        let window = app.windows["editor"]
+        let assistant = window.buttons["AI現像"]
+        let referencePhoto = window.buttons.matching(identifier: photo.lastPathComponent).firstMatch
+        XCTAssertTrue(referencePhoto.waitForExistence(timeout: 15))
+        referencePhoto.click()
+        XCTAssertTrue(assistant.waitForExistence(timeout: 15))
+        assistant.click()
+
+        let addImage = window.buttons["参考画像ファイルを追加"]
+        XCTAssertTrue(addImage.waitForExistence(timeout: 5))
+        addImage.click()
+        XCTAssertTrue(app.buttons["開く"].waitForExistence(timeout: 5))
+        app.buttons["キャンセル"].click()
+
+        let input = window.descendants(matching: .any)["assistant-instruction"]
+        input.click()
+        input.typeText("Match the shadows https://reference.example/gallery")
+        let send = window.buttons["送信"]
+        XCTAssertTrue(send.waitForExistence(timeout: 5))
+        XCTAssertTrue(send.isEnabled)
+        send.click()
+        let useSecond = window.buttons["候補 2"]
+        XCTAssertTrue(useSecond.waitForExistence(timeout: 10))
+        XCTAssertTrue(window.staticTexts["回答待ち"].exists)
+        XCTAssertFalse(window.staticTexts["現像を適用しました"].exists)
+        capture(window, "ReferenceQuestion")
+
+        app.terminate()
+        app.launch()
+        app.open(photo)
+        XCTAssertTrue(referencePhoto.waitForExistence(timeout: 15))
+        referencePhoto.click()
+        XCTAssertTrue(assistant.waitForExistence(timeout: 15))
+        if !input.exists { assistant.click() }
+        XCTAssertTrue(useSecond.waitForExistence(timeout: 10))
+        XCTAssertTrue(window.staticTexts["回答待ち"].exists)
+        XCTAssertTrue(useSecond.isEnabled)
+        useSecond.click()
+        XCTAssertTrue(window.staticTexts["現像を適用しました"].waitForExistence(timeout: 20))
+        let layer = window.checkBoxes.matching(NSPredicate(format: "label MATCHES %@", #"2\s+AI"#)).firstMatch
+        XCTAssertTrue(layer.exists)
+        capture(window, "ReferenceResult")
     }
 
     @MainActor

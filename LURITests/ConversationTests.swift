@@ -7,6 +7,7 @@ import Testing
 private actor DeferredReply: AssistantClient {
     private var waiting: CheckedContinuation<AssistantReply, any Error>?
     private(set) var requests: [AssistantRequest] = []
+    var isWaiting: Bool { waiting != nil }
     func models() -> [AssistantModel] {
         [AssistantModel(exampleModel("example", efforts: ["low", "high"]))!]
     }
@@ -16,7 +17,6 @@ private actor DeferredReply: AssistantClient {
         try await withCheckedThrowingContinuation {
             waiting = $0
             requests.append(request)
-            Task { await progress(.receiving) }
         }
     }
 
@@ -26,13 +26,132 @@ private actor DeferredReply: AssistantClient {
         else { waiting?.resume(returning: .init(kind: .edit, message: "明るく", changes: [.exposure: 0.3])) }
     }
 
-    func answer(_ changes: [Adjustment: Double], kind: AssistantReply.Kind = .edit) {
+    func answer(_ changes: [Adjustment: Double], kind: AssistantReply.Kind = .edit, candidate: Int? = nil) {
         waiting?.resume(returning: .init(kind: kind,
-                                         message: "仕上がりを確認", changes: changes))
+                                         message: "仕上がりを確認", changes: changes, candidate: candidate))
         waiting = nil
     }
 
     func shutdown() { finish(.connection) }
+}
+
+private actor DeferredReference {
+    private var waiting: CheckedContinuation<ReferenceResult, Never>?
+    var isWaiting: Bool { waiting != nil }
+
+    func load() async -> ReferenceResult {
+        await withCheckedContinuation { waiting = $0 }
+    }
+
+    func finish(_ value: ReferenceResult) {
+        waiting?.resume(returning: value)
+        waiting = nil
+    }
+}
+
+@Test @MainActor func stoppingReferenceFetchDoesNotSendLateImage() async throws {
+    let folder = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let photo = folder.appending(path: "photo.jpg")
+    try makeFixture(photo, type: .jpeg)
+    let reference = try await ReferenceLoader.file(photo)
+    let fetch = DeferredReference()
+    let client = DeferredReply()
+    let editor = Editor(repository: EditRepository(directory: folder.appending(path: "settings")),
+                        assistant: client, loadReference: { _, _ in await fetch.load() })
+    await editor.loadModels()
+    editor.add([photo])
+    try await waitUntil { editor.store != nil }
+    let chat = try #require(editor.chat)
+    chat.draft = "https://reference.example/warm.jpg"
+    editor.send()
+    try await waitUntil { await fetch.isWaiting }
+    chat.stop()
+    await fetch.finish(.image(reference))
+    await Task.yield()
+    #expect(!chat.busy && chat.messages.compactMap(\.reference).isEmpty)
+    #expect(chat.messages.last?.text == "停止しました。")
+    #expect(await client.requests.isEmpty)
+}
+
+@Test @MainActor func pageReferenceQuestionAndResumeAfterRestore() async throws {
+    let folder = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let photo = folder.appending(path: "subject.jpg")
+    try makeFixture(photo, type: .jpeg)
+    let client = DeferredReply()
+    let database = LibraryRepository(file: folder.appending(path: "Library.sqlite"))
+    let editor = Editor(repository: EditRepository(directory: folder.appending(path: "settings")),
+                        assistant: client, libraryRepository: database, loadReference: UITestAssistant.loadReference)
+    await editor.loadModels()
+    editor.showAssistant = true
+    editor.add([photo])
+    try await waitUntil { editor.store != nil }
+    let store = try #require(editor.store)
+    let chat = try #require(editor.chat)
+    await chat.restore()
+
+    let page = "https://reference.example/gallery?private=123"
+    chat.draft = "見本の影に合わせて \(page)"
+    editor.send()
+    try await waitUntil { await client.requests.count == 1 }
+    let comparison = try #require(await client.requests.first)
+    #expect(comparison.referenceCandidates.count == 2)
+    #expect(!comparison.text.contains("private"))
+    #expect(!(try comparison.inputText(newThread: false)).contains("reference.example"))
+    await client.answer([:], kind: .question)
+    try await waitUntil { !chat.busy }
+    #expect(store.current.layers.count == 1)
+    #expect(chat.followUp?.choices.count == 2)
+
+    editor.showAssistant = false
+    editor.showAssistant = true
+    await chat.restore()
+    #expect(chat.followUp?.choices.count == 2)
+    #expect(await client.requests.count == 1)
+    editor.send(choice: 1)
+    try await waitUntil { await client.requests.count == 2 }
+    let development = try #require(await client.requests.last)
+    #expect(development.reference == comparison.referenceCandidates[1])
+    #expect(development.referenceCandidates.isEmpty)
+    #expect(development.text.contains("見本の影に合わせて"))
+    await client.answer([:], kind: .question)
+    try await waitUntil { !chat.busy }
+    #expect(store.current.layers.count == 1)
+    chat.draft = "影だけ、肌はそのまま"
+    editor.send()
+    try await waitUntil { await client.requests.count == 3 }
+    let resumed = try #require(await client.requests.last)
+    #expect(resumed.reference == development.reference)
+    #expect(resumed.text.contains("影だけ、肌はそのまま"))
+    await client.answer([.exposure: -0.25])
+    try await waitUntil { await client.requests.count == 4 }
+    await client.answer([:], kind: .accept)
+    try await waitUntil { !chat.busy }
+    let result = try #require(chat.messages.last?.result)
+    #expect(result.state == .applied && chat.followUp == nil)
+    #expect(chat.referenceImage(result.reference) == development.reference)
+    #expect(store.current.layers.last?.values[.exposure] == -0.25)
+    #expect(try ConversationHistory(repository: database, photo: store.photo).load() == chat.messages)
+
+    chat.draft = "https://reference.example/warm.jpg"
+    editor.send()
+    try await waitUntil { await client.requests.count == 5 }
+    let direct = try #require(await client.requests.last)
+    #expect(direct.reference == comparison.referenceCandidates[0])
+    #expect(direct.text.contains("この参考画像に近づけて"))
+    await client.answer([:], kind: .explanation)
+    try await waitUntil { !chat.busy }
+
+    chat.draft = page
+    editor.send()
+    try await waitUntil { await client.requests.count == 6 }
+    await client.answer([:], kind: .reference, candidate: 2)
+    try await waitUntil { await client.requests.count == 7 }
+    #expect(await client.requests.last?.reference == comparison.referenceCandidates[1])
+    #expect(chat.agentActivities.values.contains { $0.referenceReason != nil })
+    await client.answer([:], kind: .explanation)
+    try await waitUntil { !chat.busy }
 }
 
 @MainActor private func waitUntil(_ condition: () async -> Bool) async throws {
@@ -62,7 +181,7 @@ private actor DeferredReply: AssistantClient {
     await chat.restore()
     chat.draft = "明るく"
     editor.send()
-    try await waitUntil { chat.receiving }
+    try await waitUntil { await client.isWaiting }
     #expect(await client.requests.first?.text.contains("histogram") == true)
     editor.edit(.set(store.selected, .exposure, 0.2, .ev))
     editor.history(redo: false)
@@ -77,7 +196,7 @@ private actor DeferredReply: AssistantClient {
     editor.edit(.set(store.selected, .exposure, 0.45, .ev))
     chat.draft = "明るく"
     editor.send()
-    try await waitUntil { chat.receiving }
+    try await waitUntil { await client.isWaiting }
     let next = await client.requests.last?.text ?? ""
     #expect(next.contains("0.45") && next.contains("histogram"))
     await client.finish()
@@ -85,6 +204,8 @@ private actor DeferredReply: AssistantClient {
     await client.answer([:], kind: .accept)
     try await waitUntil { !chat.busy }
     #expect(store.current.layers.count == 3)
+    #expect(Set(chat.agentActivities.keys) == Set(chat.messages.filter { $0.role == .user }.map(\.id)))
+    #expect(chat.agentActivities.count == 2 && chat.agentActivities.values.allSatisfy { $0.stage == nil })
     await editor.saves.flush()
     #expect(try await repo.load(store.photo)?.layers == store.current.layers)
     chat.draft = "未送信"
@@ -101,11 +222,12 @@ private actor DeferredReply: AssistantClient {
     #expect(!restored.ready && restored.messages.isEmpty)
     await restored.restore()
     #expect(restored.messages == chat.messages)
+    #expect(restored.agentActivities.isEmpty)
     #expect(restored.draft.isEmpty && restored.proposal == nil && !restored.busy)
     #expect(await secondClient.requests.isEmpty)
     restored.draft = "もう少し"
     reopened.send()
-    try await waitUntil { restored.receiving }
+    try await waitUntil { await secondClient.isWaiting }
     let sent = try #require(await secondClient.requests.first)
     #expect(sent.context.count == 2)
     #expect(sent.context.last?["user"] == "明るく")
@@ -121,6 +243,7 @@ private actor DeferredReply: AssistantClient {
     try otherHistory.append(otherMessage)
     restored.clearHistory()
     #expect(restored.id != oldID && restored.messages.isEmpty && restored.retry == nil)
+    #expect(restored.agentActivities.isEmpty)
     #expect(try ConversationHistory(repository: database, photo: store.photo).load().isEmpty)
     #expect(try otherHistory.load() == [otherMessage])
     #expect(try await repo.load(store.photo)?.layers == store.current.layers)
@@ -129,19 +252,19 @@ private actor DeferredReply: AssistantClient {
     for failure in [AssistantFailure.login, .limit, .invalid, .isolation, .timeout, .version, .connection] {
         chat.draft = "調整"
         editor.send()
-        try await waitUntil { chat.receiving }
+        try await waitUntil { await client.isWaiting }
         await client.finish(failure)
         try await waitUntil { !chat.busy }
         #expect(chat.error != nil && store.current == expected)
     }
     editor.send(retry: true)
-    try await waitUntil { chat.receiving }
+    try await waitUntil { await client.isWaiting }
     chat.stop()
     await client.finish()
     #expect(store.current == expected)
     chat.draft = "調整"
     editor.send()
-    try await waitUntil { chat.receiving }
+    try await waitUntil { await client.isWaiting }
     chat.draft = "次の下書き"
     editor.select(Photo(store.photo.url == a ? b : a))
     await client.finish()
@@ -178,7 +301,7 @@ private actor DeferredReply: AssistantClient {
         editor.zoom(1)
         editor.chat?.draft = "確認"
         editor.send()
-        try await waitUntil { editor.chat?.receiving == true }
+        try await waitUntil { await client.isWaiting }
         let request = try #require(await client.requests.last)
         editor.chat?.stop()
         await client.finish()
@@ -305,7 +428,10 @@ private actor DeferredReply: AssistantClient {
     let before = try #require(inputs[0]["histogram"] as? [String: Any])
     let after = try #require(inputs[1]["histogram"] as? [String: Any])
     #expect(before["red"] as? [Int] != after["red"] as? [Int])
-    #expect(chat.agentSteps.first?.next.contains("露出") == true)
+    let instruction = try #require(chat.messages.first)
+    let activity = try #require(chat.agentActivities[instruction.id])
+    #expect(activity.stage == .reviewing && activity.limit == 3)
+    #expect(activity.steps.first?.adjustments.contains("露出") == true)
     await client.answer([.exposure: -0.7, .contrast: 5])
     try await waitUntil { await client.requests.count == 3 }
     let finalTrial = try #require(await client.requests.last)
@@ -318,6 +444,7 @@ private actor DeferredReply: AssistantClient {
     #expect(store.current.layers.count == initial.layers.count + 1)
     #expect(store.current.layers.last?.values == [.exposure: -0.7, .contrast: 5])
     #expect(chat.messages.count == 2 && chat.messages.last?.layer == store.selected)
+    #expect(chat.agentActivities[instruction.id]?.stage == nil)
     await editor.saves.flush()
     #expect(try await repo.load(store.photo)?.layers == store.current.layers)
     editor.history(redo: false)

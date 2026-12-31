@@ -38,11 +38,12 @@ package struct ReferenceImage: Codable, Equatable, Sendable {
 }
 
 package enum ReferenceError: LocalizedError {
-    case image, link, size, page, response
+    case image, link, multipleLinks, size, page, response
     package var errorDescription: String? {
         switch self {
         case .image: "画像を読み込めません。別の画像を選んでください。"
         case .link: "公開されているHTTPSの画像またはWebページを指定してください。"
+        case .multipleLinks: "参考リンクは1回の送信につき1件にしてください。"
         case .size: "画像は32 MB以下、Webページは2 MB以下にしてください。"
         case .page: "画像が見つかりません。画像のURLを直接指定してください。"
         case .response: "リンク先を読み込めません。URLと接続を確認してください。"

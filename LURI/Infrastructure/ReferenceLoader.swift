@@ -9,6 +9,34 @@ package enum ReferenceResult: Sendable {
 package enum ReferenceLoader {
     static let maxBytes = 32 * 1024 * 1024
     static let maxPageBytes = 2 * 1024 * 1024
+    private static let maxCandidateBytes = 8 * 1024 * 1024
+
+    private static func linkMatches(_ text: String) -> [NSTextCheckingResult] {
+        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return [] }
+        return detector.matches(in: text, range: NSRange(text.startIndex..., in: text)).filter {
+            ["https", "http"].contains($0.url?.scheme?.lowercased() ?? "")
+        }
+    }
+
+    package static func messageLinks(_ text: String) -> [URL] {
+        linkMatches(text).compactMap { match in
+            guard let range = Range(match.range, in: text), text[range].contains("://") else { return nil }
+            return match.url
+        }
+    }
+
+    static func withoutLinks(_ text: String, replacement: String = "") -> String {
+        let result = NSMutableString(string: text)
+        for match in linkMatches(text).reversed() {
+            result.replaceCharacters(in: match.range, with: replacement)
+        }
+        return result as String
+    }
+
+    package static func instruction(_ text: String) -> String {
+        let instruction = withoutLinks(text).trimmingCharacters(in: .whitespacesAndNewlines)
+        return instruction.isEmpty ? "この参考画像に近づけて" : instruction
+    }
 
     @concurrent
     package static func file(_ url: URL) async throws -> ReferenceImage {
@@ -88,10 +116,12 @@ package enum ReferenceLoader {
     @concurrent
     package static func link(_ url: URL, imageOnly: Bool = false) async throws -> ReferenceResult {
         try await checkDestination(url)
-        return try await fetch(url, imageOnly: imageOnly, config: .ephemeral)
+        return try await fetch(url, imageOnly: imageOnly, config: .ephemeral,
+                               maxImageBytes: imageOnly ? maxCandidateBytes : maxBytes)
     }
 
-    static func fetch(_ url: URL, imageOnly: Bool, config: URLSessionConfiguration) async throws -> ReferenceResult {
+    static func fetch(_ url: URL, imageOnly: Bool, config: URLSessionConfiguration,
+                      maxImageBytes: Int = maxBytes) async throws -> ReferenceResult {
         guard allowed(url) else { throw ReferenceError.link }
         config.httpCookieStorage = nil
         config.urlCredentialStorage = nil
@@ -99,7 +129,7 @@ package enum ReferenceLoader {
         config.timeoutIntervalForRequest = 15
         config.timeoutIntervalForResource = 30
         let (stream, result) = AsyncThrowingStream<ReferenceTransfer.Payload, Error>.makeStream()
-        let delegate = ReferenceTransfer(imageOnly: imageOnly, result: result)
+        let delegate = ReferenceTransfer(imageOnly: imageOnly, maxImageBytes: maxImageBytes, result: result)
         let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         try Task.checkCancellation()
@@ -120,13 +150,15 @@ private final class ReferenceTransfer: NSObject, URLSessionDataDelegate, @unchec
     }
 
     private let imageOnly: Bool
+    private let maxImageBytes: Int
     private let result: AsyncThrowingStream<Payload, Error>.Continuation
     private var page: URL?
     private var limit = 0
     private var data = Data()
 
-    init(imageOnly: Bool, result: AsyncThrowingStream<Payload, Error>.Continuation) {
+    init(imageOnly: Bool, maxImageBytes: Int, result: AsyncThrowingStream<Payload, Error>.Continuation) {
         self.imageOnly = imageOnly
+        self.maxImageBytes = maxImageBytes
         self.result = result
     }
 
@@ -144,7 +176,7 @@ private final class ReferenceTransfer: NSObject, URLSessionDataDelegate, @unchec
             }
             page = final
         }
-        limit = page == nil ? ReferenceLoader.maxBytes : ReferenceLoader.maxPageBytes
+        limit = page == nil ? maxImageBytes : ReferenceLoader.maxPageBytes
         guard http.expectedContentLength <= limit else {
             result.finish(throwing: ReferenceError.size)
             return completionHandler(.cancel)

@@ -5,12 +5,16 @@ struct AssistantPanel: View {
     let editor: Editor
     let store: EditorStore
     @Bindable var chat: Conversation
+    @Environment(Appearance.self) private var appearance
+    @Environment(\.colorScheme) private var colorScheme
     @FocusState private var focused: Bool
     @ViewState private var confirmClear = false
-    @ViewState private var pickingReference = false
-    @ViewState private var showAgentSteps = false
+    @ViewState private var importingReference = false
+    @ViewState private var referenceLoad: Task<Void, Never>?
+    @ViewState private var referenceError: String?
+    @ViewState private var referenceDropTargeted = false
     private var canSend: Bool {
-        editor.resolvedInference != nil && chat.ready && !store.dragging && !chat.busy && chat.proposal == nil &&
+        editor.resolvedInference != nil && chat.ready && !store.dragging && !chat.busy && chat.proposal == nil && referenceLoad == nil &&
         !chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
@@ -33,11 +37,6 @@ struct AssistantPanel: View {
                 Label(store.photo.name, systemImage: "photo").lineLimit(1).truncationMode(.middle)
                 Spacer()
                 if !chat.ready { ProgressView().controlSize(.small) }
-                if chat.busy {
-                    ProgressView().controlSize(.small)
-                    Text(chat.agentProgress ?? (chat.receiving ? "回答を確認中" : "調整を検討中")).monospacedDigit()
-                    Button("停止") { chat.stop() }
-                }
                 if !chat.messages.isEmpty {
                     Button("会話履歴を削除", systemImage: "trash") { confirmClear = true }
                         .labelStyle(.iconOnly).buttonStyle(IconButtonStyle()).disabled(chat.busy)
@@ -75,71 +74,69 @@ struct AssistantPanel: View {
                                 .buttonStyle(.plain).disabled(chat.busy)
                                 .accessibilityLabel("この参考画像を再利用")
                                 .help("この参考画像を再利用")
-                                .frame(maxWidth: .infinity, alignment: .trailing)
-                            }
-                            Text(verbatim: message.text)
-                                .textSelection(.enabled)
-                                .padding(.horizontal, message.role == .user ? 10 : 0)
-                                .padding(.vertical, message.role == .user ? 6 : 0)
-                                .background {
-                                    if message.role == .user { RoundedRectangle(cornerRadius: 12).fill(.quaternary) }
-                                }
                                 .frame(maxWidth: .infinity, alignment: message.role == .user ? .trailing : .leading)
-                            if let layer = message.layer, layer == store.undoLayer {
-                                Button("元に戻す") { focused = false; editor.history(redo: false) }.disabled(store.dragging)
                             }
-                        }
-                        if !chat.agentSteps.isEmpty {
-                            Button {
-                                showAgentSteps.toggle()
-                            } label: {
-                                Label("自動現像の経過", systemImage: showAgentSteps ? "chevron.down" : "chevron.right")
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityValue(showAgentSteps ? "展開済み" : "折りたたみ済み")
-                            .id("agent-steps")
-                            if showAgentSteps {
-                                VStack(alignment: .leading, spacing: 8) {
-                                    ForEach(chat.agentSteps) { step in
-                                        VStack(alignment: .leading, spacing: 4) {
-                                            Text(step.id == 1 ? "初回分析" : "再評価 • \(step.id) 回目").font(.caption.bold())
-                                            if !step.summary.isEmpty {
-                                                Text(verbatim: step.summary).foregroundStyle(.secondary)
-                                                    .accessibilityIdentifier("assistant-summary-\(step.id)")
-                                            }
-                                            if !step.reason.isEmpty {
-                                                Text(verbatim: step.reason)
-                                                    .accessibilityIdentifier("assistant-reason-\(step.id)")
-                                            }
-                                            if !step.next.isEmpty { Text(verbatim: step.next).foregroundStyle(.secondary) }
-                                        }
+                            if let result = message.result {
+                                HStack(alignment: .top, spacing: 10) {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(result.state.rawValue).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                                            .accessibilityIdentifier("assistant-result")
+                                        Text(verbatim: message.text).textSelection(.enabled)
+                                    }
+                                    if let image = chat.referenceImage(result.reference) {
+                                        ReferenceThumbnail(reference: image, size: 52)
                                     }
                                 }
-                                .padding(.top, 4)
-                                .textSelection(.enabled)
+                            } else {
+                                Text(verbatim: message.text)
+                                    .textSelection(.enabled)
+                                    .padding(.horizontal, message.role == .user ? 10 : 0)
+                                    .padding(.vertical, message.role == .user ? 6 : 0)
+                                    .background {
+                                        if message.role == .user { RoundedRectangle(cornerRadius: 12).fill(.quaternary) }
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: message.role == .user ? .trailing : .leading)
+                            }
+                            if let activity = chat.agentActivities[message.id] {
+                                let anchor = "agent-\(message.id)"
+                                AgentProgressRow(activity: activity) {
+                                    proxy.scrollTo(anchor, anchor: .top)
+                                }
+                                .id(anchor)
                             }
                         }
                         if let reply = chat.proposal { conflict(reply) }
                         if let error = chat.error {
-                            Text(error).foregroundStyle(.secondary)
-                            Button("再試行") { editor.send(retry: true) }.disabled(editor.resolvedInference == nil || !chat.ready || store.dragging || chat.busy)
+                            if chat.messages.last?.text != error { Text(error).foregroundStyle(.secondary) }
+                            Button("再試行") { editor.send(retry: true) }
+                                .disabled(editor.resolvedInference == nil || !chat.ready || store.dragging || chat.busy || referenceLoad != nil)
+                        }
+                        if let followUp = chat.followUp, !chat.busy {
+                            HStack {
+                                ForEach(followUp.choices.indices, id: \.self) { index in
+                                    let choice = followUp.choices[index]
+                                    Button {
+                                        editor.send(choice: index)
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            if let image = chat.referenceImage(choice.reference) {
+                                                ReferenceThumbnail(reference: image, size: 28).accessibilityHidden(true)
+                                            }
+                                            Text(choice.title)
+                                        }
+                                    }
+                                    .accessibilityLabel(choice.title)
+                                    .disabled(editor.resolvedInference == nil || store.dragging || chat.reference != nil || referenceLoad != nil)
+                                }
+                                Button("新しい依頼", action: chat.dismissFollowUp)
+                            }.font(.caption)
                         }
                         Color.clear.frame(height: 1).id("bottom")
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }.defaultScrollAnchor(.bottom, for: .initialOffset)
                 .onChange(of: chat.messages.count) { proxy.scrollTo("bottom") }
-                .onChange(of: chat.agentSteps.count) { proxy.scrollTo("bottom") }
-                .onChange(of: showAgentSteps) { _, expanded in
-                    if expanded { proxy.scrollTo("agent-steps", anchor: .top) }
-                }
                 .onChange(of: chat.error) { proxy.scrollTo("bottom") }
                 .onChange(of: chat.proposal != nil) { proxy.scrollTo("bottom") }
-            }
-            if !editor.disclosed {
-                Text("送信時に指示・縮小画像・添付した参考画像・有効な補正値・マスクとクロップの設定・必要な明るさの集計を Codex 経由で OpenAI に送ります。新しいスレッドには直近3往復まで添えます。自動現像の分析と再評価は合計最大\(editor.agentLimit)回です。Codex が採用した試作を適用します。")
-                    .font(.caption).foregroundStyle(.secondary)
             }
             if let modelIssue {
                 Text(modelIssue).font(.caption).foregroundStyle(.secondary)
@@ -147,12 +144,65 @@ struct AssistantPanel: View {
             }
             composer
         }.padding(.horizontal, 16).padding(.bottom, 12)
+        .contentShape(Rectangle())
+        .dropDestination(for: URL.self, isEnabled: !chat.busy) { urls, _ in
+            referenceDropTargeted = false
+            if let url = urls.first(where: { $0.isFileURL && !$0.hasDirectoryPath }) { loadReference(url) }
+        }
+        .onDropSessionUpdated { session in
+            if session.phase == .entering {
+                let urls = NSPasteboard(name: .drag).readObjects(forClasses: [NSURL.self]) as? [URL] ?? []
+                referenceDropTargeted = urls.contains { $0.isFileURL && !$0.hasDirectoryPath }
+            } else if session.phase != .active {
+                referenceDropTargeted = false
+            }
+        }
+        .overlay {
+            if referenceDropTargeted, !chat.busy {
+                RoundedRectangle(cornerRadius: 12)
+                    .strokeBorder(appearance.accentColor(for: colorScheme), lineWidth: 3)
+                    .allowsHitTesting(false)
+            }
+        }
+        .fileImporter(isPresented: $importingReference, allowedContentTypes: [.image]) { result in
+            switch result {
+            case .success(let url): loadReference(url)
+            case .failure: referenceError = ReferenceError.image.localizedDescription
+            }
+        }
+        .onDisappear {
+            referenceLoad?.cancel()
+            referenceLoad = nil
+            referenceDropTargeted = false
+        }
         .task { await chat.restore() }
+    }
+
+    private func loadReference(_ url: URL) {
+        guard url.isFileURL, !chat.busy, editor.store === store else { return }
+        referenceLoad?.cancel()
+        referenceError = nil
+        referenceLoad = Task {
+            defer { if !Task.isCancelled { referenceLoad = nil } }
+            do {
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                let image = try await ReferenceLoader.file(url)
+                try Task.checkCancellation()
+                guard !chat.busy, editor.store === store else { return }
+                chat.reference = image
+            } catch {
+                guard !Task.isCancelled, editor.store === store else { return }
+                referenceError = (error as? ReferenceError ?? .image).localizedDescription
+            }
+        }
     }
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 6) {
-            TextField(chat.reference == nil ? "写真の調整を依頼…" : "参考画像に近づける…", text: $chat.draft, axis: .vertical)
+            TextField(chat.reference != nil ? "参考画像に近づける…" :
+                        chat.followUp != nil ? "質問に回答…" : "写真の調整を依頼、または参考リンクを貼り付け…",
+                      text: $chat.draft, axis: .vertical)
                 .accessibilityIdentifier("assistant-instruction")
                 .lineLimit(1...3).textFieldStyle(.plain).focused($focused)
                 .onKeyPress(.return, phases: .down) { event in
@@ -172,23 +222,43 @@ struct AssistantPanel: View {
                 .padding(.horizontal, 4)
                 .padding(.vertical, 4)
 
+            if !ReferenceLoader.messageLinks(chat.draft).isEmpty {
+                Text("送信するとリンク先に接続し、縮小した画像をCodexに送ります。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if let referenceError {
+                Text(referenceError).font(.caption).foregroundStyle(.secondary)
+            }
             HStack(spacing: 6) {
-                Button("参考画像・リンクを追加", systemImage: "plus") {
+                Button("参考画像ファイルを追加", systemImage: "plus") {
                     focused = false
-                    pickingReference = true
+                    importingReference = true
                 }
                 .buttonStyle(IconButtonStyle()).labelStyle(.iconOnly).disabled(chat.busy)
-                .help("参考画像・リンクを追加")
-                .sheet(isPresented: $pickingReference) { ReferencePicker(chat: chat) }
+                .help("参考画像ファイルを追加")
+                if referenceLoad != nil { ProgressView().controlSize(.small) }
                 if let reference = chat.reference {
                     ReferenceThumbnail(reference: reference, size: 38)
                     Button("参考画像を外す", systemImage: "xmark.circle.fill") { chat.reference = nil }
                         .buttonStyle(.plain).labelStyle(.iconOnly).help("参考画像を外す")
                 }
                 ModelControls(editor: editor)
-                Button("送信", systemImage: "arrow.up") { editor.send() }
-                    .labelStyle(.iconOnly).buttonStyle(.borderedProminent).buttonBorderShape(.circle)
-                    .disabled(!canSend).help("送信して自動現像（Return）・改行（⇧Return）")
+                Button {
+                    if chat.busy { chat.stop() }
+                    else if canSend { editor.send() }
+                } label: {
+                    Image(systemName: chat.busy ? "stop.circle.fill" : "arrow.up.circle.fill")
+                        .symbolRenderingMode(.monochrome)
+                        .font(.system(size: 22))
+                        .foregroundStyle(.tint)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(chat.busy ? "停止" : "送信")
+                .disabled(!chat.busy && !canSend)
+                .opacity(chat.busy || canSend ? 1 : 0.4)
+                .help(chat.busy ? "自動現像を停止" : "送信して自動現像（Return）・改行（⇧Return）")
             }
         }
         .padding(8)
@@ -218,11 +288,93 @@ struct AssistantPanel: View {
     }
 }
 
+private struct AgentProgressRow: View {
+    let activity: Conversation.AgentActivity
+    let onExpand: () -> Void
+    @ViewState private var isExpanded = false
+
+    private var title: String { activity.stage?.rawValue ?? "作業内容" }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                isExpanded.toggle()
+            } label: {
+                Label {
+                    AgentProgressTitle(title: title, isRunning: activity.stage != nil)
+                } icon: {
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                }
+                .font(.caption).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(verbatim: title))
+            .accessibilityValue(isExpanded ? "展開済み" : "折りたたみ済み")
+            .accessibilityIdentifier("assistant-progress")
+
+            if isExpanded {
+                if let reason = activity.referenceReason {
+                    Text(verbatim: reason).font(.caption).foregroundStyle(.secondary)
+                }
+                if let step = activity.steps.last {
+                    Text("\(step.id) / \(activity.limit) 回")
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
+                ForEach(activity.steps.filter { !$0.summary.isEmpty || !$0.reason.isEmpty }) { step in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(step.id == 1 ? "初回分析" : "再評価 \(step.id - 1) 回目").font(.caption.bold())
+                        if !step.summary.isEmpty {
+                            Text(verbatim: step.summary).foregroundStyle(.secondary)
+                                .accessibilityIdentifier("assistant-summary-\(step.id)")
+                        }
+                        if !step.reason.isEmpty {
+                            Text(verbatim: step.reason)
+                                .accessibilityIdentifier("assistant-reason-\(step.id)")
+                            Text(verbatim: step.adjustments).foregroundStyle(.secondary)
+                        }
+                    }
+                    .textSelection(.enabled)
+                }
+            }
+        }
+        .onChange(of: isExpanded) { _, expanded in
+            if expanded { onExpand() }
+        }
+    }
+}
+
+private struct AgentProgressTitle: View {
+    let title: String
+    let isRunning: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        if isRunning && !reduceMotion {
+            TimelineView(.animation(minimumInterval: 1.0 / 30)) { context in
+                let duration = 1.8
+                let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: duration) / duration
+                let center = -0.3 + 1.6 * phase
+                let base = Color.secondary.opacity(0.55)
+                Text(verbatim: title)
+                    .foregroundStyle(LinearGradient(
+                        colors: [base, .secondary, base],
+                        startPoint: UnitPoint(x: center - 0.3, y: 0.5),
+                        endPoint: UnitPoint(x: center + 0.3, y: 0.5)
+                    ))
+            }
+        } else {
+            Text(verbatim: title)
+        }
+    }
+}
+
 private struct ModelControls: View {
     @Bindable var editor: Editor
     @ViewState private var showingOptions = false
     @ViewState private var choosingModel = false
-    @ViewState private var contentHeight: CGFloat = 72
+    @ViewState private var contentHeight: CGFloat = 76
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var model: AssistantModel? {
@@ -252,10 +404,9 @@ private struct ModelControls: View {
                     contentHeight = targetHeight
                     showingOptions.toggle()
                 } label: {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 4) {
                         Text(model?.name ?? editor.inference.model ?? "モデル")
                             .fontWeight(.medium).truncationMode(.middle)
-                        Text("·").foregroundStyle(.tertiary)
                         // Keep the popover anchor stable as the slider changes the label.
                         ZStack(alignment: .leading) {
                             ForEach(model?.efforts ?? [], id: \.self) { effort in
@@ -268,6 +419,7 @@ private struct ModelControls: View {
                     }
                     .lineLimit(1).padding(.horizontal, 4).padding(.vertical, 3)
                     .contentShape(Rectangle())
+                    .controlHover()
                 }
                 .buttonStyle(.plain)
                 .help("モデルと推論強度を選択")
@@ -284,7 +436,7 @@ private struct ModelControls: View {
     }
 
     private var targetHeight: CGFloat {
-        choosingModel ? min(302, 70 + CGFloat(editor.models.count) * 29) : 72
+        choosingModel ? min(302, 70 + CGFloat(editor.models.count) * 29) : 76
     }
 
     // The native popover measures its content's layout size. Give it each
@@ -330,13 +482,13 @@ private struct ModelControls: View {
 
     private var strengthControls: some View {
         VStack(spacing: 12) {
-            VStack(spacing: 2) {
-                Text(effortTitle)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.tint)
-                Button {
-                    choosingModel = true
-                } label: {
+            Button {
+                choosingModel = true
+            } label: {
+                VStack(spacing: 2) {
+                    Text(effortTitle)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.tint)
                     HStack(spacing: 3) {
                         Text(model?.name ?? "モデルを選択").lineLimit(1).truncationMode(.middle)
                         Image(systemName: "chevron.right").font(.system(size: 9))
@@ -344,10 +496,15 @@ private struct ModelControls: View {
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: 174)
-                    .contentShape(Rectangle())
                 }
-                .help("モデルを選択")
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .contentShape(Rectangle())
+                .controlHover()
             }
+            .help("モデルを選択")
+            .accessibilityLabel("モデルを選択")
+            .accessibilityValue("\(model?.name ?? "利用不可")、\(effortTitle)")
+            .accessibilityIdentifier("assistant-model-selection")
             .frame(maxWidth: .infinity)
             .overlay(alignment: .topTrailing) {
                 if editor.inference.effort != nil {

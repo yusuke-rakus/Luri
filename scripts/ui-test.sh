@@ -19,6 +19,7 @@ trap collect_results EXIT
 sips -s format jpeg Resources/LURIIcon.png --out "$run/sample.jpg" >/dev/null
 sips -z 2048 2048 "$run/sample.jpg" --out "$run/zoom.jpg" >/dev/null
 cp "$run/sample.jpg" "$run/assistant.jpg"
+cp "$run/sample.jpg" "$run/reference-chat.jpg"
 mkdir "$run/History Photos"
 cp "$run/zoom.jpg" "$run/History Photos/a.jpg"
 cp "$run/zoom.jpg" "$run/History Photos/b.jpg"
