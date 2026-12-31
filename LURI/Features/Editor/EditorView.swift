@@ -229,6 +229,49 @@ struct EditorView: View {
         .help(help)
     }
 
+    private func zoomMenu(for size: CGSize) -> some View {
+        let zoom = editor.viewport.zoom
+        let percentage = Double(editor.viewport.scale(size, in: editor.pixels))
+            .formatted(.percent.precision(.fractionLength(0)))
+        return Menu {
+            Button {
+                editor.fit(animated: !reduceMotion)
+            } label: {
+                zoomOption("全体表示", selected: zoom == nil)
+            }
+            Divider()
+            ForEach([25, 50, 100, 200], id: \.self) { percent in
+                let scale = CGFloat(percent) / 100
+                Button {
+                    editor.zoom(scale, animated: !reduceMotion)
+                } label: {
+                    zoomOption(percent == 100 ? "100%（等倍）" : "\(percent)%", selected: zoom == scale)
+                }
+            }
+        } label: {
+            Text(percentage).monospacedDigit()
+                .padding(.leading, 6)
+                .frame(minHeight: 24)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.visible)
+        .fixedSize()
+        .controlHover()
+        .accessibilityLabel("表示倍率")
+        .accessibilityValue(percentage)
+        .accessibilityIdentifier("canvas-zoom")
+    }
+
+    @ViewBuilder
+    private func zoomOption(_ title: String, selected: Bool) -> some View {
+        if selected {
+            Label(title, systemImage: "checkmark")
+        } else {
+            Text(title)
+        }
+    }
+
     private var emptyState: some View {
         let accent = appearance.accentColor(for: colorScheme)
         let background = appearance.resolvedBackgroundColor(for: colorScheme)
@@ -300,15 +343,6 @@ struct EditorView: View {
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
             if editor.crop == nil, let size = editor.displaySize {
                 HStack(spacing: 6) {
-                    Spacer(minLength: 0)
-                    if editor.loading { ProgressView().controlSize(.small) }
-                    Button("縮小", systemImage: "minus") { editor.step(0.8, animated: !reduceMotion) }.labelStyle(.iconOnly).help("縮小")
-                    Button("全体表示") { editor.fit(animated: !reduceMotion) }.help("全体表示（⌘0）")
-                    Button("拡大", systemImage: "plus") { editor.step(1.25, animated: !reduceMotion) }.labelStyle(.iconOnly).help("拡大")
-                    Divider().frame(height: 16)
-                    Button("100%") { editor.zoom(1, animated: !reduceMotion) }.help("等倍表示（⌘1）")
-                    Text(editor.viewport.scale(size, in: editor.pixels), format: .percent.precision(.fractionLength(0)))
-                        .monospacedDigit().foregroundStyle(.secondary).frame(minWidth: 48)
                     if editor.store != nil {
                         Button {
                             withAnimation(.snappy(duration: 0.25)) {
@@ -316,17 +350,18 @@ struct EditorView: View {
                             }
                         } label: {
                             ViewThatFits {
-                                Label("AI に相談", systemImage: "sparkles").labelStyle(.titleAndIcon).fixedSize()
-                                Image(systemName: "sparkles")
+                                Label("AI現像", systemImage: "sparkle").labelStyle(.titleAndIcon).fixedSize()
+                                Image(systemName: "sparkle")
                             }
-                        }.accessibilityLabel("AI に相談").help("AI に相談")
+                        }.accessibilityLabel("AI現像").help("AI現像")
                     }
+                    if editor.loading { ProgressView().controlSize(.small) }
                     Spacer(minLength: 0)
+                    zoomMenu(for: size)
                     if editor.store != nil {
-                        HStack(spacing: 6) {
-                            beforeHoldButton
-                            comparisonButton(.split, "rectangle.split.2x1", help: ComparisonState.Mode.split.rawValue)
-                        }
+                        Divider().frame(height: 16).accessibilityHidden(true)
+                        comparisonButton(.split, "rectangle.split.2x1", help: ComparisonState.Mode.split.rawValue)
+                        beforeHoldButton
                     }
                 }.buttonStyle(IconButtonStyle()).padding(.horizontal, 14).padding(.vertical, 10)
                 if editor.showAssistant, let chat = editor.chat, let store = editor.store {

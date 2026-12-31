@@ -40,6 +40,7 @@ struct PhotoGrid: View {
                     }
                     .padding(margin)
                 }
+                .accessibilityIdentifier("photo-grid")
                 .focusable().focused($focused).focusEffectDisabled()
                 .onPreferenceChange(TileFramesKey.self) { tileFrames = $0 }
                 .simultaneousGesture(

@@ -3,6 +3,153 @@ import XCTest
 
 final class InspectorTests: XCTestCase {
     @MainActor
+    func testBrowsingHistoryRestoresPhotoAndGridSelection() throws {
+        continueAfterFailure = false
+        let path = try XCTUnwrap(ProcessInfo.processInfo.environment["LURI_UI_DIR"])
+        let directory = URL(filePath: path, directoryHint: .isDirectory)
+        let photos = directory.appending(path: "History Photos", directoryHint: .isDirectory)
+
+        let url = directory.appending(path: "LURI.app")
+        let identifier = try XCTUnwrap(Bundle(url: url)?.bundleIdentifier)
+        guard identifier.hasPrefix("com.yusukematsumoto.luri.uitest.") else {
+            return XCTFail("UIテスト専用のアプリを指定してください")
+        }
+        let app = XCUIApplication(url: url)
+        app.launch()
+        addTeardownBlock { @MainActor in app.terminate() }
+        app.open(photos)
+        let window = app.windows["editor"]
+        let folder = window.buttons["History Photos"]
+        XCTAssertTrue(folder.waitForExistence(timeout: 15))
+        folder.click()
+
+        let back = window.buttons["戻る"]
+        let forward = window.buttons["進む"]
+        let backInitiallyEnabled = back.isEnabled
+        let preview = window.descendants(matching: .any)["photo-preview"]
+        let grid = window.descendants(matching: .any)["photo-grid"]
+        let a = grid.buttons["a.jpg"]
+        XCTAssertTrue(a.waitForExistence(timeout: 15))
+        a.click()
+        let selected = grid.buttons.matching(NSPredicate(format: "label == %@ AND selected == true", "a.jpg"))
+        XCTAssertTrue(selected.firstMatch.waitForExistence(timeout: 5))
+        a.doubleClick()
+        XCTAssertTrue(preview.waitForExistence(timeout: 10))
+        window.buttons.matching(identifier: "b.jpg").firstMatch.click()
+        XCTAssertEqual(window.title, "b.jpg")
+
+        func waitForTitle(_ title: String) {
+            let expected = app.windows.matching(NSPredicate(format: "identifier == %@ AND title == %@", "editor", title))
+            XCTAssertTrue(expected.firstMatch.waitForExistence(timeout: 5), "期待: \(title)、実際: \(window.title)")
+        }
+
+        back.click()
+        waitForTitle("a.jpg")
+        back.click()
+        XCTAssertTrue(preview.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(selected.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(back.isEnabled, backInitiallyEnabled)
+        capture(window, "BrowsingHistoryRestoredGrid")
+        forward.click()
+        waitForTitle("a.jpg")
+        forward.click()
+        waitForTitle("b.jpg")
+        XCTAssertTrue(preview.waitForExistence(timeout: 5))
+        XCTAssertFalse(forward.isEnabled)
+    }
+
+    @MainActor
+    func testPhotoZoomAndReturnToGrid() throws {
+        continueAfterFailure = false
+        let path = try XCTUnwrap(ProcessInfo.processInfo.environment["LURI_UI_DIR"])
+        let directory = URL(filePath: path, directoryHint: .isDirectory)
+        let url = directory.appending(path: "LURI.app")
+        let identifier = try XCTUnwrap(Bundle(url: url)?.bundleIdentifier)
+        guard identifier.hasPrefix("com.yusukematsumoto.luri.uitest.") else {
+            return XCTFail("UIテスト専用のアプリを指定してください")
+        }
+        let app = XCUIApplication(url: url)
+        app.launchEnvironment["LURI_UI_TEST_ASSISTANT"] = "1"
+        app.launchArguments = ["-appearanceMode", "ライト"]
+        app.launch()
+        addTeardownBlock { @MainActor in app.terminate() }
+        app.open(directory.appending(path: "zoom.jpg"))
+        let window = app.windows["editor"]
+        let photoRow = window.buttons.matching(identifier: "zoom.jpg").firstMatch
+        XCTAssertTrue(photoRow.waitForExistence(timeout: 15))
+        photoRow.click()
+        let zoom = window.descendants(matching: .any)["canvas-zoom"]
+        XCTAssertTrue(zoom.waitForExistence(timeout: 15))
+        let fit = try XCTUnwrap(zoom.value as? String)
+        XCTAssertNotEqual(fit, "100%")
+        func zoomShowing(_ percentage: String) -> XCUIElement {
+            window.descendants(matching: .any).matching(
+                NSPredicate(format: "identifier == %@ AND value == %@", "canvas-zoom", percentage)
+            ).firstMatch
+        }
+
+        zoom.click()
+        zoom.menuItems["100%（等倍）"].click()
+        XCTAssertTrue(zoomShowing("100%").waitForExistence(timeout: 5))
+        zoom.click()
+        zoom.menuItems["全体表示"].click()
+        XCTAssertTrue(zoomShowing(fit).waitForExistence(timeout: 5))
+
+        let photo = window.descendants(matching: .any)["photo-preview"]
+        let center = photo.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        XCTAssertTrue(photo.waitForExistence(timeout: 5))
+        center.click()
+        XCTAssertTrue(zoomShowing("100%").waitForExistence(timeout: 5))
+        center.click()
+        XCTAssertTrue(zoomShowing(fit).waitForExistence(timeout: 5))
+
+        let split = window.descendants(matching: .any)["分割比較"].firstMatch
+        let boundary = window.descendants(matching: .any)["比較境界"]
+        split.click()
+        XCTAssertTrue(boundary.waitForExistence(timeout: 5))
+        capture(window, "CanvasControls")
+        zoom.hover()
+        capture(window, "CanvasZoomHover")
+        split.click()
+        XCTAssertTrue(boundary.waitForNonExistence(timeout: 5))
+
+        let assistant = window.buttons["AI現像"]
+        let input = window.descendants(matching: .any)["assistant-instruction"]
+        assistant.click()
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        assistant.click()
+        XCTAssertTrue(input.waitForNonExistence(timeout: 5))
+
+        center.doubleClick()
+        XCTAssertTrue(zoom.waitForNonExistence(timeout: 5))
+        let tile = window.buttons.matching(
+            NSPredicate(format: "label == %@ AND selected == true", "zoom.jpg")
+        ).firstMatch
+        XCTAssertTrue(tile.waitForExistence(timeout: 5))
+        tile.doubleClick()
+        XCTAssertTrue(zoomShowing(fit).waitForExistence(timeout: 5))
+
+        let screen = try XCTUnwrap(NSScreen.screens.first)
+        let regular = window.frame
+        let visible = screen.visibleFrame
+        let windowFrame = [regular.minX, screen.frame.maxY - regular.maxY, 760, regular.height,
+                           visible.minX, visible.minY, visible.width, visible.height]
+            .map { String(Int($0)) }.joined(separator: " ")
+        app.terminate()
+        app.launchArguments = ["-appearanceMode", "ダーク", "-NSWindow Frame editor", windowFrame]
+        app.launch()
+        XCTAssertTrue(window.waitForExistence(timeout: 5))
+        XCTAssertLessThan(window.frame.width, 860)
+        XCTAssertTrue(photoRow.waitForExistence(timeout: 10))
+        photoRow.doubleClick()
+        XCTAssertTrue(zoom.waitForExistence(timeout: 5))
+        XCTAssertTrue(zoom.isHittable)
+        XCTAssertTrue(assistant.isHittable)
+        zoom.hover()
+        capture(window, "CanvasNarrowDark")
+    }
+
+    @MainActor
     func testMixerAndLayerAmount() throws {
         continueAfterFailure = false
         let path = try XCTUnwrap(ProcessInfo.processInfo.environment["LURI_UI_DIR"])
@@ -91,7 +238,7 @@ final class InspectorTests: XCTestCase {
         addTeardownBlock { @MainActor in app.terminate() }
         app.open(photo)
         let window = app.windows["editor"]
-        let assistant = window.buttons["AI に相談"]
+        let assistant = window.buttons["AI現像"]
         XCTAssertTrue(assistant.waitForExistence(timeout: 15))
         assistant.click()
         let input = window.descendants(matching: .any)["assistant-instruction"]

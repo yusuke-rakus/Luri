@@ -27,6 +27,7 @@ struct LURIApp: App {
     var body: some Scene {
         Window("LURI", id: "editor") {
             EditorView(editor: editor)
+                .background { BrowsingNavigationInput(editor: editor) }
                 .onAppear {
                     delegate.editor = editor
                     #if DEBUG

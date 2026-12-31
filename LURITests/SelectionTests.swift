@@ -104,6 +104,18 @@ private func settle(_ editor: Editor) async throws {
     #expect(editor.gridID == nil && editor.library.selected == nil)
 }
 
+@Test func browsingInputDirections() {
+    #expect(BrowsingDirection(mouseButton: 3) == .back)
+    #expect(BrowsingDirection(mouseButton: 4) == .forward)
+    #expect(BrowsingDirection(mouseButton: 2) == nil)
+    #expect(BrowsingDirection(mouseButton: 5) == nil)
+    #expect(BrowsingDirection(scrollX: 20, scrollY: 2) == .back)
+    #expect(BrowsingDirection(scrollX: -20, scrollY: -2) == .forward)
+    #expect(BrowsingDirection(scrollX: 2, scrollY: -20) == nil)
+    #expect(BrowsingDirection(scrollX: -10, scrollY: 10) == nil)
+    #expect(BrowsingDirection(scrollX: 0, scrollY: 0) == nil)
+}
+
 @Test @MainActor func browsingHistory() async throws {
     let dir = try temporaryFolder()
     defer { try? FileManager.default.removeItem(at: dir) }
