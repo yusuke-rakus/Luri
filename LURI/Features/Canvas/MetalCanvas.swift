@@ -21,7 +21,7 @@ struct MetalCanvas: NSViewRepresentable {
     }
 }
 
-final class PhotoSurface: MTKView {
+final class PhotoSurface: MTKView, NSGestureRecognizerDelegate {
     private let editor: Editor
     private let queue: MTLCommandQueue?
     private var image: CIImage?
@@ -51,7 +51,16 @@ final class PhotoSurface: MTKView {
         framebufferOnly = false
         colorPixelFormat = .bgra8Unorm
         colorspace = outputSpace
+        setAccessibilityElement(true)
         setAccessibilityLabel("写真プレビュー")
+        setAccessibilityIdentifier("photo-preview")
+        for count in [1, 2] {
+            let click = NSClickGestureRecognizer(target: self, action: #selector(activatePhotoClick(_:)))
+            click.numberOfClicksRequired = count
+            click.delaysPrimaryMouseButtonEvents = false
+            click.delegate = self
+            addGestureRecognizer(click)
+        }
     }
     required init(coder: NSCoder) { fatalError() }
 
@@ -200,6 +209,37 @@ final class PhotoSurface: MTKView {
     private func location(_ event: NSEvent) -> CGPoint {
         convertToBacking(convert(event.locationInWindow, from: nil))
     }
+
+    func canPanHorizontally(at windowPoint: CGPoint) -> Bool {
+        guard editor.crop == nil, image != nil, drawableSize.width > 0, drawableSize.height > 0 else { return false }
+        let rect = editor.viewport.rect(size, in: drawableSize)
+        let point = convertToBacking(convert(windowPoint, from: nil))
+        return rect.width - drawableSize.width > 0.5 && rect.contains(point)
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: NSGestureRecognizer,
+                           shouldRequireFailureOf otherGestureRecognizer: NSGestureRecognizer) -> Bool {
+        guard let click = gestureRecognizer as? NSClickGestureRecognizer,
+              let otherClick = otherGestureRecognizer as? NSClickGestureRecognizer else { return false }
+        return otherClick.view === self && click.numberOfClicksRequired == 1 && otherClick.numberOfClicksRequired == 2
+    }
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: NSGestureRecognizer) -> Bool {
+        let point = convertToBacking(gestureRecognizer.location(in: self))
+        return editor.crop == nil && image != nil && viewport.rect(size, in: drawableSize).contains(point)
+    }
+
+    @objc private func activatePhotoClick(_ gesture: NSClickGestureRecognizer) {
+        guard editor.crop == nil else { return }
+        if gesture.numberOfClicksRequired == 2 {
+            editor.returnToGrid()
+        } else if editor.viewport.zoom == nil {
+            editor.zoom(1, at: convertToBacking(gesture.location(in: self)), animated: animationsEnabled)
+        } else {
+            editor.fit(animated: animationsEnabled)
+        }
+    }
+
     override func magnify(with event: NSEvent) {
         editor.zoom(editor.viewport.scale(size, in: drawableSize) * (1 + event.magnification),
                     at: location(event), animated: false)
@@ -211,13 +251,6 @@ final class PhotoSurface: MTKView {
             return
         }
         window?.makeFirstResponder(self)
-        if event.clickCount >= 2, event.clickCount.isMultiple(of: 2) {
-            if editor.viewport.zoom == nil {
-                editor.zoom(1, at: location(event), animated: animationsEnabled)
-            } else {
-                editor.fit(animated: animationsEnabled)
-            }
-        }
         lastDragLocation = location(event)
     }
     override func mouseDragged(with event: NSEvent) {
