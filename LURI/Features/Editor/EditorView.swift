@@ -87,6 +87,9 @@ struct EditorView: View {
                         .ignoresSafeArea(.container, edges: .top)
                 }
             }
+            .overlay {
+                BrowsingSwipeIndicator(swipe: editor.browsingSwipe)
+            }
             .toolbarBackgroundVisibility(editor.gridGroup == nil ? .automatic : .hidden, for: .windowToolbar)
             .toolbar {
                 ToolbarItem(placement: .navigation) {

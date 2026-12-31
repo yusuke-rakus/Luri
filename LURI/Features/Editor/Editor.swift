@@ -13,6 +13,7 @@ final class Editor {
         didSet { if !showAssistant { chat?.releaseHistory() } }
     }
     var showSettings = false
+    var browsingSwipe: BrowsingSwipe?
     var disclosed = false
     private var conversations: [FileID: Conversation] = [:]
     @ObservationIgnored private var analyzedState: Development?
