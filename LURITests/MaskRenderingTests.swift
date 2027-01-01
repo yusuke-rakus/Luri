@@ -66,3 +66,26 @@ private func field(_ color: CIColor = .red) -> CIImage {
         #expect(red(renderer.coverage([LayerMask(kind)]), 50, 50) < 0.01)
     }
 }
+
+@Test func separateBrushStrokesAndEraserSurviveRoundTrip() throws {
+    let input = field()
+    let renderer = MaskRenderer(source: input, regions: RegionAnalysis(input))
+    var line = LayerMask(.brush)
+    line.points = [CGPoint(x: 20, y: 25), CGPoint(x: 80, y: 25)]
+    var dot = LayerMask(.brush)
+    dot.points = [CGPoint(x: 50, y: 75)]
+    var eraser = LayerMask(.brush)
+    eraser.operation = .subtract
+    eraser.radius = 3
+    eraser.points = [CGPoint(x: 50, y: 25)]
+    var style = LayerStyle()
+    style.masks = [line, dot, eraser]
+    let restored = try JSONDecoder().decode(LayerStyle.self, from: JSONEncoder().encode(style))
+    #expect(restored.valid && restored == style)
+    let area = renderer.coverage(restored.masks)
+    #expect(red(area, 50, 75) > 0.95)
+    #expect(red(area, 100, 75) < 0.01)
+    #expect(red(area, 108, 75) > 0.95)
+    #expect(red(area, 130, 50) < 0.01)
+    #expect(red(area, 100, 25) > 0.95)
+}

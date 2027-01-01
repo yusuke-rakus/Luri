@@ -336,13 +336,21 @@ struct EditorView: View {
                 if let frame = editor.frame {
                     MetalCanvas(editor: editor, frame: frame, developed: editor.developed,
                                 viewport: editor.crop == nil ? editor.viewport : Viewport(),
-                                animationsEnabled: !reduceMotion)
+                                animationsEnabled: !reduceMotion && editor.maskSession == nil)
                         .overlay {
                             if let crop = editor.crop { CropOverlay(session: crop) }
+                            else if let session = editor.maskSession {
+                                MaskOverlay(editor: editor, session: session)
+                                    .id(ObjectIdentifier(session))
+                                    .onChange(of: session.active) {
+                                        if !session.active { editor.maskSession = nil }
+                                    }
+                            }
                             else if editor.comparison.visible != .normal { ComparisonHandle(editor: editor) }
                         }
                         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
                             editor.comparison.temporary = false
+                            editor.maskSession?.stroke = []
                         }
                 } else if let failure = editor.failure {
                     VStack(spacing: 16) {
@@ -376,6 +384,7 @@ struct EditorView: View {
                     if editor.store != nil {
                         Divider().frame(height: 16).accessibilityHidden(true)
                         comparisonButton(.split, "rectangle.split.2x1", help: ComparisonState.Mode.split.rawValue)
+                            .disabled(editor.maskSession != nil)
                         beforeHoldButton
                     }
                 }.buttonStyle(IconButtonStyle()).padding(.horizontal, 14).padding(.vertical, 10)

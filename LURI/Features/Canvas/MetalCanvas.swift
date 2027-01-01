@@ -13,8 +13,12 @@ struct MetalCanvas: NSViewRepresentable {
     func makeNSView(context: Context) -> PhotoSurface { PhotoSurface(editor: editor) }
 
     func updateNSView(_ surface: PhotoSurface, context: Context) {
+        let session = editor.maskSession
+        surface.maskArea = session?.display == .hidden ? nil : session?.coverage
+        surface.setAccessibilityValue(session?.style.summary)
+        surface.cursor = session?.hand == true ? .openHand : MaskCursor.cursor(for: session?.tool)
         surface.show(frame, viewport: viewport, animationID: editor.viewportAnimationID,
-                     animationsEnabled: animationsEnabled, developed: developed,
+                     animationsEnabled: animationsEnabled, developed: session?.temporaryImage ?? developed,
                      comparison: editor.crop == nil ? editor.comparison : ComparisonState(),
                      histogram: editor.crop == nil ? editor.histogram : nil,
                      blacks: editor.showBlacks, whites: editor.showWhites)
@@ -24,6 +28,30 @@ struct MetalCanvas: NSViewRepresentable {
 final class PhotoSurface: MTKView, NSGestureRecognizerDelegate {
     private let editor: Editor
     private let queue: MTLCommandQueue?
+    var maskArea: CIImage?
+    var cursor: NSCursor = .arrow {
+        didSet { if cursor !== oldValue { window?.invalidateCursorRects(for: self) } }
+    }
+    private var tracking: NSTrackingArea?
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.activeInKeyWindow, .mouseMoved, .mouseEnteredAndExited,
+                                                        .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        tracking = area
+    }
+    override func resetCursorRects() {
+        guard editor.maskSession != nil, drawableSize.width > 0 else { return }
+        let rect = convertFromBacking(viewport.rect(size, in: drawableSize)).intersection(visibleRect)
+        if !rect.isEmpty { addCursorRect(rect, cursor: cursor) }
+    }
+    override func mouseMoved(with event: NSEvent) {
+        guard let session = editor.maskSession, !session.hand else { return }
+        session.pointer = session.projection.source(location(event), in: viewport.rect(size, in: drawableSize))
+    }
+    override func mouseExited(with event: NSEvent) { editor.maskSession?.pointer = nil }
+
     private var image: CIImage?
     private var developed: CIImage?
     private var comparison = ComparisonState()
@@ -67,6 +95,8 @@ final class PhotoSurface: MTKView, NSGestureRecognizerDelegate {
     func show(_ frame: Frame, viewport: Viewport, animationID: UInt64, animationsEnabled: Bool,
               developed: CIImage?, comparison: ComparisonState, histogram: Histogram?,
               blacks: Bool, whites: Bool) {
+        let refreshCursor = editor.maskSession != nil && targetViewport != viewport
+        defer { if refreshCursor { window?.invalidateCursorRects(for: self) } }
         self.comparison = comparison
         warnings = []
         if let histogram {
@@ -135,6 +165,9 @@ final class PhotoSurface: MTKView, NSGestureRecognizerDelegate {
                 after = stripes.applyingFilter("CIBlendWithMask", parameters: [
                     kCIInputBackgroundImageKey: after, kCIInputMaskImageKey: aligned(mask)
                 ]).cropped(to: rect)
+            }
+            if let maskArea {
+                after = after.showingMask(aligned(maskArea), in: rect)
             }
             if comparison.visible == .split {
                 let x = comparison.boundary(in: visible)
@@ -226,11 +259,11 @@ final class PhotoSurface: MTKView, NSGestureRecognizerDelegate {
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: NSGestureRecognizer) -> Bool {
         let point = convertToBacking(gestureRecognizer.location(in: self))
-        return editor.crop == nil && image != nil && viewport.rect(size, in: drawableSize).contains(point)
+        return editor.maskSession == nil && editor.crop == nil && image != nil && viewport.rect(size, in: drawableSize).contains(point)
     }
 
     @objc private func activatePhotoClick(_ gesture: NSClickGestureRecognizer) {
-        guard editor.crop == nil else { return }
+        guard editor.maskSession == nil, editor.crop == nil else { return }
         if gesture.numberOfClicksRequired == 2 {
             editor.returnToGrid()
         } else if editor.viewport.zoom == nil {
@@ -251,11 +284,22 @@ final class PhotoSurface: MTKView, NSGestureRecognizerDelegate {
             return
         }
         window?.makeFirstResponder(self)
+        if let session = editor.maskSession, !session.hand {
+            lastDragLocation = nil
+            guard !editor.comparison.temporary, session.active else { return }
+            session.stroke = []
+            session.move(session.projection.source(location(event), in: viewport.rect(size, in: drawableSize)), begin: true)
+            return
+        }
         lastDragLocation = location(event)
     }
     override func mouseDragged(with event: NSEvent) {
         guard editor.crop == nil else { return }
         let current = location(event)
+        if let session = editor.maskSession, !session.hand {
+            session.move(session.projection.source(current, in: viewport.rect(size, in: drawableSize)))
+            return
+        }
         defer { lastDragLocation = current }
         guard let last = lastDragLocation else { return }
         editor.viewport.pan(CGSize(width: current.x - last.x, height: current.y - last.y),
@@ -263,6 +307,10 @@ final class PhotoSurface: MTKView, NSGestureRecognizerDelegate {
         syncViewport()
     }
     override func mouseUp(with event: NSEvent) {
+        if let session = editor.maskSession, !session.stroke.isEmpty {
+            session.move(session.projection.source(location(event), in: viewport.rect(size, in: drawableSize)))
+            session.finish(editor)
+        }
         lastDragLocation = nil
     }
     override func scrollWheel(with event: NSEvent) {
@@ -278,9 +326,11 @@ final class PhotoSurface: MTKView, NSGestureRecognizerDelegate {
         syncViewport()
     }
     private func syncViewport() {
+        editor.maskSession?.pointer = nil
         viewportAnimation = nil
         viewport = editor.viewport
         targetViewport = editor.viewport
+        if editor.maskSession != nil { window?.invalidateCursorRects(for: self) }
         isPaused = true
         enableSetNeedsDisplay = true
         needsDisplay = true

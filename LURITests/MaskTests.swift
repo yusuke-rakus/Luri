@@ -152,9 +152,12 @@ private func field(_ color: CIColor = .red) -> CIImage {
     layer.style.masks = [brush]
     let preview = PreviewRenderer(frame)
     let drag = DragPreview(frame)
-    let overlay = CIImage(cgImage: try await frame.maskPreview([brush]))
-    #expect(red(overlay, 600, 450) > 0.55)
-    #expect(abs(red(overlay, 600, 150)-0.2) < 0.01)
+    let initial = Development(initialKelvin: nil, layers: [layer])
+    let coverage = try await frame.canvasCoverage([brush], state: initial, quick: true)
+    let area = try #require(coverage)
+    let overlay = source.showingMask(area, in: area.extent)
+    #expect(red(overlay, 960, 720) > 0.55)
+    #expect(abs(red(overlay, 960, 240)-0.2) < 0.01)
     for opacity in [100.0, 50.0] {
         layer.style.opacity = opacity
         let state = Development(initialKelvin: nil, layers: [layer])
