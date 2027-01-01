@@ -318,13 +318,9 @@ private struct AgentProgressRow: View {
                 if let reason = activity.referenceReason {
                     Text(verbatim: reason).font(.caption).foregroundStyle(.secondary)
                 }
-                if let step = activity.steps.last {
-                    Text("\(step.id) / \(activity.limit) 回")
-                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                }
                 ForEach(activity.steps.filter { !$0.summary.isEmpty || !$0.reason.isEmpty }) { step in
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(step.id == 1 ? "初回分析" : "再評価 \(step.id - 1) 回目").font(.caption.bold())
+                        Text(step.id == 1 ? "初回分析" : "再評価").font(.caption.bold())
                         if !step.summary.isEmpty {
                             Text(verbatim: step.summary).foregroundStyle(.secondary)
                                 .accessibilityIdentifier("assistant-summary-\(step.id)")

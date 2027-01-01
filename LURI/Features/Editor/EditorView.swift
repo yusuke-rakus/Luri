@@ -15,7 +15,7 @@ struct EditorView: View {
     @ViewState private var hoveringAssistantResize = false
 
     private var assistantIsVisible: Bool {
-        editor.showAssistant && editor.gridGroup == nil && editor.chat != nil && editor.store != nil
+        editor.assistantEnabled && editor.showAssistant && editor.gridGroup == nil && editor.chat != nil && editor.store != nil
     }
 
     #if DEBUG
@@ -25,7 +25,8 @@ struct EditorView: View {
     var body: some View {
         Group {
             if editor.showSettings {
-                SettingsView(appearance: appearance, agentLimit: $editor.agentLimit) {
+                SettingsView(appearance: appearance, assistantEnabled: $editor.assistantEnabled,
+                             agentLimit: $editor.agentLimit) {
                     editor.showSettings = false
                 }
                 .navigationTitle("設定")
@@ -357,7 +358,7 @@ struct EditorView: View {
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
             if editor.crop == nil, let size = editor.displaySize {
                 HStack(spacing: 6) {
-                    if editor.store != nil {
+                    if editor.assistantEnabled, editor.store != nil {
                         Button {
                             withAnimation(.snappy(duration: 0.25)) {
                                 editor.showAssistant.toggle()
@@ -378,7 +379,7 @@ struct EditorView: View {
                         beforeHoldButton
                     }
                 }.buttonStyle(IconButtonStyle()).padding(.horizontal, 14).padding(.vertical, 10)
-                if editor.showAssistant, let chat = editor.chat, let store = editor.store {
+                if assistantIsVisible, let chat = editor.chat, let store = editor.store {
                     let limit = max(205, availableHeight - 160)
                     let height = min(panelHeight, limit)
                     VStack(spacing: 0) {

@@ -35,6 +35,7 @@ trap 'rm -rf -- "$stage"' EXIT
 app="$stage/LURI.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin/LURI" "$app/Contents/MacOS/"
+bash scripts/bundle-codex.sh "$app/Contents/MacOS/codex-app-server"
 swiftc scripts/icon.swift -o .build/generate-icon
 .build/generate-icon Resources/LURIIcon.png "$app/Contents/Resources/LURIIcon.icns"
 cp LURI/App/Info.plist "$app/Contents/"

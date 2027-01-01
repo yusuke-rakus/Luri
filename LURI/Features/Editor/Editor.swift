@@ -5,6 +5,8 @@ import LURICore
 
 @Observable @MainActor
 final class Editor {
+    private static let assistantEnabledKey = "assistantEnabled"
+
     var copiedLayer: AdjustmentLayer?
     let saves: SaveQueue
     let assistant: any AssistantClient
@@ -31,22 +33,62 @@ final class Editor {
     private(set) var models: [AssistantModel] = []
     private(set) var modelError: String?
     private(set) var loadingModels = false
+    @ObservationIgnored private var modelLoad: Task<Void, Never>?
+    @ObservationIgnored private var assistantShutdown: Task<Void, Never>?
+
+    var assistantEnabled: Bool {
+        didSet {
+            guard assistantEnabled != oldValue else { return }
+            defaults.set(assistantEnabled, forKey: Self.assistantEnabledKey)
+            if !assistantEnabled { disconnectAssistant() }
+        }
+    }
 
     var resolvedInference: InferenceSettings? {
-        guard !loadingModels, let value = inference.resolved(in: models) else { return nil }
+        guard assistantEnabled, !loadingModels, let value = inference.resolved(in: models) else { return nil }
         return InferenceSettings(model: value.model, effort: value.effort)
     }
 
     func loadModels() async {
-        guard !loadingModels, chat?.busy != true || models.isEmpty else { return }
+        guard assistantEnabled, chat?.busy != true || models.isEmpty else { return }
+        if let modelLoad {
+            await modelLoad.value
+            return
+        }
         loadingModels = true
         models = []
         modelError = nil
-        defer { loadingModels = false }
-        do {
-            models = try await assistant.models()
-        } catch {
-            modelError = error.localizedDescription
+        let load = Task { [weak self, assistant, assistantShutdown] in
+            await assistantShutdown?.value
+            guard !Task.isCancelled else { return }
+            let result: Result<[AssistantModel], any Error>
+            do { result = .success(try await assistant.models()) }
+            catch { result = .failure(error) }
+            guard !Task.isCancelled, let self else { return }
+            switch result {
+            case .success(let models): self.models = models
+            case .failure(let error): modelError = error.localizedDescription
+            }
+            loadingModels = false
+            modelLoad = nil
+        }
+        modelLoad = load
+        await load.value
+    }
+
+    private func disconnectAssistant() {
+        for conversation in conversations.values { conversation.stop() }
+        if showAssistant { showAssistant = false }
+        let load = modelLoad
+        load?.cancel()
+        modelLoad = nil
+        loadingModels = false
+        models = []
+        modelError = nil
+        assistantShutdown = Task { [assistant, previousShutdown = assistantShutdown] in
+            await previousShutdown?.value
+            await assistant.shutdown()
+            await load?.value
         }
     }
 
@@ -357,6 +399,8 @@ final class Editor {
         self.libraryRepository = libraryRepository
         saves = SaveQueue(repository)
         self.defaults = defaults
+        defaults.register(defaults: [Self.assistantEnabledKey: false])
+        assistantEnabled = defaults.bool(forKey: Self.assistantEnabledKey)
         let limit = defaults.integer(forKey: "agentLimit")
         agentLimit = DevelopmentAgent.limits.contains(limit) ? limit : DevelopmentAgent.defaultLimit
         tileSize = defaults.string(forKey: "tileSize").flatMap(TileSize.init) ?? .medium

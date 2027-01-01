@@ -77,7 +77,7 @@ final class InspectorTests: XCTestCase {
         }
         let app = XCUIApplication(url: url)
         app.launchEnvironment["LURI_UI_TEST_ASSISTANT"] = "1"
-        app.launchArguments = ["-appearanceMode", "ライト"]
+        app.launchArguments = ["-appearanceMode", "ライト", "-assistantEnabled", "YES"]
         app.launch()
         addTeardownBlock { @MainActor in app.terminate() }
         app.open(directory.appending(path: "zoom.jpg"))
@@ -249,6 +249,146 @@ final class InspectorTests: XCTestCase {
     }
 
     @MainActor
+    func testAssistantConnectionSettingControlsModelAvailability() throws {
+        continueAfterFailure = false
+        let path = try XCTUnwrap(ProcessInfo.processInfo.environment["LURI_UI_DIR"])
+        let directory = URL(filePath: path, directoryHint: .isDirectory)
+        let url = directory.appending(path: "LURI.app")
+        let identifier = try XCTUnwrap(Bundle(url: url)?.bundleIdentifier)
+        XCTAssertTrue(identifier.hasPrefix("com.yusukematsumoto.luri.uitest."))
+        let app = XCUIApplication(url: url)
+        app.launchEnvironment["LURI_UI_TEST_ASSISTANT"] = "1"
+        app.launch()
+        addTeardownBlock { @MainActor in app.terminate() }
+        let photo = directory.appending(path: "assistant-connection.jpg")
+        let window = app.windows["editor"]
+        let button = window.buttons["AI現像"]
+        let input = window.descendants(matching: .any)["assistant-instruction"]
+        let models = window.buttons["モデルと推論強度"]
+
+        func openPhoto() {
+            app.open(photo)
+            let row = window.buttons.matching(identifier: photo.lastPathComponent).firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 15))
+            row.click()
+            XCTAssertTrue(window.buttons["編集前"].waitForExistence(timeout: 15))
+        }
+
+        func toggleConnection() {
+            app.typeKey(",", modifierFlags: .command)
+            let category = window.buttons["AI 自動現像"]
+            XCTAssertTrue(category.waitForExistence(timeout: 5))
+            category.click()
+            let toggle = window.descendants(matching: .any)["assistant-connection"]
+            XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+            toggle.click()
+            capture(window, "CodexConnectionSetting")
+            window.buttons["アプリに戻る"].click()
+        }
+
+        openPhoto()
+        XCTAssertFalse(button.exists)
+        XCTAssertFalse(input.exists)
+        toggleConnection()
+        XCTAssertTrue(button.waitForExistence(timeout: 10))
+        XCTAssertFalse(input.exists)
+        button.click()
+        XCTAssertTrue(models.waitForExistence(timeout: 10))
+        toggleConnection()
+        XCTAssertTrue(button.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(input.exists)
+        XCTAssertFalse(models.exists)
+        capture(window, "CodexOffEditor")
+
+        app.terminate()
+        app.launch()
+        openPhoto()
+        XCTAssertFalse(button.exists)
+        XCTAssertFalse(input.exists)
+    }
+
+    @MainActor
+    func testAssistantReviewLimitChoicesAndPersistence() throws {
+        continueAfterFailure = false
+        let path = try XCTUnwrap(ProcessInfo.processInfo.environment["LURI_UI_DIR"])
+        let directory = URL(filePath: path, directoryHint: .isDirectory)
+        let url = directory.appending(path: "LURI.app")
+        let identifier = try XCTUnwrap(Bundle(url: url)?.bundleIdentifier)
+        XCTAssertTrue(identifier.hasPrefix("com.yusukematsumoto.luri.uitest."))
+        let app = XCUIApplication(url: url)
+        app.launchEnvironment["LURI_UI_TEST_ASSISTANT"] = "1"
+        app.launch()
+        addTeardownBlock { @MainActor in app.terminate() }
+        let window = app.windows["editor"]
+        let picker = window.descendants(matching: .any)["assistant-review-limit"]
+
+        func openSettings() {
+            let photo = directory.appending(path: "sample.jpg")
+            app.open(photo)
+            XCTAssertTrue(window.buttons[photo.lastPathComponent].firstMatch.waitForExistence(timeout: 15))
+            app.typeKey(",", modifierFlags: .command)
+            let category = window.buttons["AI 自動現像"]
+            XCTAssertTrue(category.waitForExistence(timeout: 5))
+            category.click()
+            XCTAssertTrue(picker.waitForExistence(timeout: 5))
+        }
+
+        openSettings()
+        XCTAssertEqual(picker.value as? String, "5回")
+        picker.click()
+        let options = picker.menuItems
+        XCTAssertTrue(options["20回"].waitForExistence(timeout: 5))
+        XCTAssertEqual(options.count, 4)
+        for option in ["5回", "10回", "15回"] {
+            XCTAssertTrue(options[option].exists)
+        }
+        options["20回"].click()
+        XCTAssertEqual(picker.value as? String, "20回")
+        capture(window, "AssistantReviewLimit")
+
+        app.terminate()
+        app.launch()
+        openSettings()
+        XCTAssertEqual(picker.value as? String, "20回")
+    }
+
+    @MainActor
+    func testAssistantConnectsWithBundledServer() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["LURI_UI_LIVE_CODEX"] == "1" else {
+            throw XCTSkip("Set LURI_UI_LIVE_CODEX=1 to check the existing ChatGPT login.")
+        }
+        continueAfterFailure = false
+        let path = try XCTUnwrap(environment["LURI_UI_DIR"])
+        let directory = URL(filePath: path, directoryHint: .isDirectory)
+        let url = directory.appending(path: "LURI.app")
+        let identifier = try XCTUnwrap(Bundle(url: url)?.bundleIdentifier)
+        XCTAssertTrue(identifier.hasPrefix("com.yusukematsumoto.luri.uitest."))
+        let app = XCUIApplication(url: url)
+        app.launchArguments = ["-assistantEnabled", "YES"]
+        app.launch()
+        addTeardownBlock { @MainActor in app.terminate() }
+        let photo = directory.appending(path: "assistant-connection.jpg")
+        app.open(photo)
+        let window = app.windows["editor"]
+        let photoRow = window.buttons.matching(identifier: photo.lastPathComponent).firstMatch
+        XCTAssertTrue(photoRow.waitForExistence(timeout: 15))
+        photoRow.click()
+        let assistant = window.buttons["AI現像"]
+        XCTAssertTrue(assistant.waitForExistence(timeout: 15))
+        assistant.click()
+        let models = window.buttons["モデルと推論強度"]
+        XCTAssertTrue(models.waitForExistence(timeout: 30))
+        let selection = try XCTUnwrap(models.value as? String)
+        XCTAssertFalse(selection.isEmpty)
+        XCTAssertFalse(selection.contains("利用不可"))
+        let evidence = XCTAttachment(screenshot: window.screenshot())
+        evidence.name = "Bundled Codex App Server model"
+        evidence.lifetime = .keepAlways
+        add(evidence)
+    }
+
+    @MainActor
     func testAssistantReviewsTrialAndAppliesOnce() throws {
         continueAfterFailure = false
         let path = try XCTUnwrap(ProcessInfo.processInfo.environment["LURI_UI_DIR"])
@@ -261,10 +401,14 @@ final class InspectorTests: XCTestCase {
         let photo = directory.appending(path: "assistant.jpg")
         let app = XCUIApplication(url: url)
         app.launchEnvironment["LURI_UI_TEST_ASSISTANT"] = "1"
+        app.launchArguments = ["-assistantEnabled", "YES"]
         app.launch()
         addTeardownBlock { @MainActor in app.terminate() }
         app.open(photo)
         let window = app.windows["editor"]
+        let photoRow = window.buttons.matching(identifier: photo.lastPathComponent).firstMatch
+        XCTAssertTrue(photoRow.waitForExistence(timeout: 15))
+        photoRow.click()
         let assistant = window.buttons["AI現像"]
         XCTAssertTrue(assistant.waitForExistence(timeout: 15))
         assistant.click()
@@ -293,10 +437,14 @@ final class InspectorTests: XCTestCase {
         XCTAssertFalse(send.exists)
         let progressRows = window.buttons.matching(identifier: "assistant-progress")
         let progress = progressRows.firstMatch
+        let iterationCounts = window.staticTexts.matching(NSPredicate(
+            format: "label MATCHES %@", #"\d+\s*/\s*\d+\s*回|再評価\s*\d+\s*回目"#
+        ))
         XCTAssertTrue(progress.waitForExistence(timeout: 5))
         progress.click()
         XCTAssertTrue(window.descendants(matching: .any)["assistant-summary-2"].waitForExistence(timeout: 5))
         XCTAssertTrue(stop.exists)
+        XCTAssertFalse(iterationCounts.firstMatch.exists)
         capture(window, "AssistantProcessing")
         progress.click()
 
@@ -312,6 +460,7 @@ final class InspectorTests: XCTestCase {
         progress.click()
         XCTAssertTrue(window.descendants(matching: .any)["assistant-reason-1"].waitForExistence(timeout: 5))
         XCTAssertTrue(window.descendants(matching: .any)["assistant-summary-2"].exists)
+        XCTAssertFalse(iterationCounts.firstMatch.exists)
         capture(window, "AssistantReview")
         progress.click()
 
@@ -339,6 +488,7 @@ final class InspectorTests: XCTestCase {
         let photo = directory.appending(path: "reference-chat.jpg")
         let app = XCUIApplication(url: url)
         app.launchEnvironment["LURI_UI_TEST_ASSISTANT"] = "1"
+        app.launchArguments = ["-assistantEnabled", "YES"]
         app.launch()
         addTeardownBlock { @MainActor in app.terminate() }
         app.open(photo)

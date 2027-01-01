@@ -2,8 +2,8 @@ import Foundation
 
 /// Each review replaces a single trial layer above the immutable starting edits.
 package struct DevelopmentAgent: Sendable {
-    package static let limits = 2...10
     package static let defaultLimit = 5
+    package static let limits = [defaultLimit, 10, 15, 20]
 
     private let original: Development
     let supportsProfile: Bool
