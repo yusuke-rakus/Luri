@@ -46,7 +46,7 @@ final class CropSession {
 
 extension Editor {
     var canCrop: Bool {
-        store?.dragging == false && crop == nil && !inputActive && chat?.busy != true && fullPreview != nil
+        store?.dragging == false && maskSession == nil && crop == nil && !inputActive && chat?.busy != true && fullPreview != nil
     }
 
     func beginCrop() {

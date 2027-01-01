@@ -107,21 +107,11 @@ struct MaskRenderer {
     }
 }
 
-extension Frame {
-    @concurrent
-    package func maskPreview(_ masks: [LayerMask]) async throws -> CGImage {
-        try Task.checkCancellation()
-        let scale = min(1, 1200 / CGFloat(max(image.width, image.height)))
-        let input = CIImage(cgImage: image).transformed(by: .init(scaleX: scale, y: scale), highQualityDownsample: true)
-        let renderer = MaskRenderer(source: input, regions: regions)
-        let tint = CIImage(color: CIColor(red: 1, green: 0, blue: 0.15, alpha: 0.55))
-            .cropped(to: input.extent).composited(over: input)
-        let overlay = masks.isEmpty ? input : tint.applyingFilter("CIBlendWithMask", parameters: [
-            kCIInputMaskImageKey: renderer.coverage(masks), kCIInputBackgroundImageKey: input])
-        try Task.checkCancellation()
-        guard let result = Imaging.context.createCGImage(overlay, from: input.extent, format: .RGBA8,
-                                                         colorSpace: Imaging.sRGB, deferred: false)
-        else { throw ImageFailure.unreadable }
-        return result
+extension CIImage {
+    package func showingMask(_ area: CIImage, in rect: CGRect) -> CIImage {
+        let red = CIImage(color: CIColor(red: 1, green: 0, blue: 0.15, alpha: 0.55))
+        return red.composited(over: self).applyingFilter("CIBlendWithMask", parameters: [
+            kCIInputBackgroundImageKey: self, kCIInputMaskImageKey: area
+        ]).cropped(to: rect)
     }
 }

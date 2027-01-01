@@ -121,6 +121,7 @@ final class Editor {
     var library = Library()
     var frame: Frame?
     private(set) var stores: [FileID: EditorStore] = [:]
+    var maskSession: MaskSession?
     var crop: CropSession?
     private(set) var fullPreview: CIImage?
     private var quickPreview: CIImage?
@@ -152,7 +153,11 @@ final class Editor {
     func history(redo: Bool) {
         guard crop == nil, let store, !store.dragging else { return }
         let previous = store.current.crop
+        maskSession?.stroke = []
         if redo { store.redo() } else { store.undo() }
+        if let session = maskSession, session.index != nil, session.selected == nil {
+            session.index = session.style.masks.indices.last
+        }
         if previous != store.current.crop { fit() }
         comparison.edited()
         refreshPreview(store)
@@ -210,6 +215,7 @@ final class Editor {
     }
 
     private func clearPreview() {
+        maskSession = nil
         if let session = activeSession, let chat = conversations[session.photo.id] {
             chat.stop()
             chat.releaseHistory()

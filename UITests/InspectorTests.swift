@@ -157,6 +157,109 @@ final class InspectorTests: XCTestCase {
     }
 
     @MainActor
+    func testMaskPaintingAndGuides() throws {
+        continueAfterFailure = false
+        let path = try XCTUnwrap(ProcessInfo.processInfo.environment["LURI_UI_DIR"])
+        let directory = URL(filePath: path, directoryHint: .isDirectory)
+        let url = directory.appending(path: "LURI.app")
+        let identifier = try XCTUnwrap(Bundle(url: url)?.bundleIdentifier)
+        guard identifier.hasPrefix("com.yusukematsumoto.luri.uitest.") else {
+            return XCTFail("UIテスト専用のアプリを指定してください")
+        }
+        let app = XCUIApplication(url: url)
+        app.launch()
+        app.open(directory.appending(path: "sample.jpg"))
+        addTeardownBlock { @MainActor in app.terminate() }
+        let window = app.windows["editor"]
+        XCTAssertTrue(window.staticTexts["Luri"].waitForExistence(timeout: 5))
+        let photo = window.buttons.matching(identifier: "sample.jpg").firstMatch
+        XCTAssertTrue(photo.waitForExistence(timeout: 15))
+        photo.click()
+        XCTAssertTrue(window.staticTexts["基本補正"].waitForExistence(timeout: 15))
+        let add = window.buttons["マスクを追加"]
+        XCTAssertTrue(add.waitForExistence(timeout: 5))
+        add.click()
+        let canvas = window.descendants(matching: .any)["photo-preview"]
+        XCTAssertTrue(canvas.waitForExistence(timeout: 5))
+        func choose(_ name: String) {
+            app.descendants(matching: .any)["mask-add"].click()
+            app.menuItems[name].click()
+        }
+        let left = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.4))
+        let right = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.4))
+        let personBadge = window.buttons["人物"]
+        let skyBadge = window.buttons["空"]
+        XCTAssertTrue(personBadge.waitForExistence(timeout: 5))
+        personBadge.click()
+        skyBadge.click()
+        XCTAssertEqual(canvas.value as? String, "追加 人物、追加 空")
+        XCTAssertEqual(personBadge.value as? String, "適用中")
+        XCTAssertEqual(skyBadge.value as? String, "適用中")
+        capture(window, "MaskBadgesApplied")
+        personBadge.click()
+        XCTAssertEqual(canvas.value as? String, "追加 空")
+        XCTAssertNotEqual(personBadge.value as? String, "適用中")
+        XCTAssertEqual(skyBadge.value as? String, "適用中")
+        capture(window, "MaskPersonRemoved")
+        app.typeKey("z", modifierFlags: .command)
+        XCTAssertEqual(canvas.value as? String, "追加 人物、追加 空")
+        window.buttons["マスク設定"].click()
+        let sky = app.buttons["2  追加・空"]
+        XCTAssertTrue(sky.waitForExistence(timeout: 5))
+        sky.click()
+        XCTAssertEqual(sky.value as? String, "選択中")
+        capture(window, "MaskBadges")
+        left.click()
+        XCTAssertTrue(sky.waitForNonExistence(timeout: 5))
+        app.typeKey("z", modifierFlags: .command)
+        app.typeKey("z", modifierFlags: .command)
+        choose("ブラシ")
+        left.click(forDuration: 0.1, thenDragTo: right)
+        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)).click()
+        XCTAssertEqual(canvas.value as? String, "追加 ブラシ、追加 ブラシ")
+        app.buttons["消しゴム"].click()
+        left.click()
+        XCTAssertEqual(canvas.value as? String, "追加 ブラシ、追加 ブラシ、減算 ブラシ")
+        let display = window.descendants(matching: .any)["mask-display"]
+        for mode in ["選択した範囲", "非表示", "補正範囲"] {
+            display.click()
+            app.menuItems[mode].click()
+            XCTAssertEqual(display.value as? String, mode)
+        }
+        window.buttons["手のひら"].click()
+        left.click(forDuration: 0.1, thenDragTo: right)
+        XCTAssertEqual(canvas.value as? String, "追加 ブラシ、追加 ブラシ、減算 ブラシ")
+        app.typeKey("z", modifierFlags: .command)
+        XCTAssertEqual(canvas.value as? String, "追加 ブラシ、追加 ブラシ")
+        app.typeKey("z", modifierFlags: [.command, .shift])
+        XCTAssertEqual(canvas.value as? String, "追加 ブラシ、追加 ブラシ、減算 ブラシ")
+        window.buttons["ブラシ"].click()
+        capture(window, "MaskBrush")
+        choose("線形グラデーション")
+        left.click(forDuration: 0.1, thenDragTo: right)
+        XCTAssertTrue((canvas.value as? String)?.hasSuffix("追加 線形グラデーション") == true)
+        capture(window, "MaskLinear")
+        choose("円形グラデーション")
+        left.click(forDuration: 0.1, thenDragTo: right)
+        capture(window, "MaskRadial")
+        let done = window.buttons["完了"]
+        done.click()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+        let edit = window.buttons["マスクを編集（5）"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        edit.click()
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        XCTAssertTrue((canvas.value as? String)?.hasSuffix("追加 円形グラデーション") == true)
+        done.click()
+        app.typeKey("z", modifierFlags: .command)
+        XCTAssertTrue(window.buttons["マスクを編集（5）"].exists)
+        app.typeKey("z", modifierFlags: .command)
+        XCTAssertTrue(window.buttons["マスクを編集（4）"].waitForExistence(timeout: 5))
+        window.buttons["マスクと適用量をリセット"].click()
+        XCTAssertTrue(add.waitForExistence(timeout: 5))
+    }
+
+    @MainActor
     func testMixerAndLayerAmount() throws {
         continueAfterFailure = false
         let path = try XCTUnwrap(ProcessInfo.processInfo.environment["LURI_UI_DIR"])

@@ -101,7 +101,7 @@ struct LURIApp: App {
                     Button("全体表示") { editor.fit() }.keyboardShortcut("0")
                     Button("100% 表示") { editor.zoom(1) }.keyboardShortcut("1")
                     Button("拡大") { editor.step(1.25) }.keyboardShortcut("+")
-                    if editor.store != nil {
+                    if editor.store != nil && editor.maskSession == nil {
                         Button("編集前") { editor.comparison.toggle(.before) }
                         Button("分割比較") { editor.comparison.toggle(.split) }
                     }
