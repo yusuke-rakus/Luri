@@ -7,11 +7,10 @@ protocol CodexTransport: Sendable {
     func stop()
 }
 
-/// A separate CLI home keeps user configuration, plugins and workspace files out of the session.
+/// A separate Codex home keeps user configuration, plugins and workspace files out of the session.
 /// Only the existing login file is linked, read-only. No credential contents pass through LURI.
 struct CodexProcess: CodexTransport {
     static let version = "0.180.0"
-    static let executable = URL(filePath: "/opt/homebrew/bin/codex")
     let directory: URL
     let process: Process
     private let input: FileHandle
@@ -37,21 +36,22 @@ struct CodexProcess: CodexTransport {
         (allow file-read* (subpath "/System/Library") (literal "/") (subpath "/private/preboot/Cryptexes")
           (subpath "/private/var/db/dyld") (subpath "/usr/lib") (subpath "/usr/share")
           (subpath "/private/etc") (subpath "/Library/Apple") (literal "/dev/urandom")
-          (literal "/dev/random") (literal (param "CLI")) (literal (param "LOGIN")))
+          (literal "/dev/random") (literal (param "SERVER")) (literal (param "LOGIN")))
         (allow file-read* file-write* (subpath (param "WORK")) (literal "/dev/null"))
-        (allow process-exec (literal (param "CLI")))
+        (allow process-exec (literal (param "SERVER")))
         """
-        task.arguments = ["-D", "CLI=\(executable.path)", "-D", "WORK=\(workPath)",
+        task.arguments = ["-D", "SERVER=\(executable.path)", "-D", "WORK=\(workPath)",
                           "-D", "LOGIN=\(login.path)", "-p", policy, executable.path] + arguments
         task.standardError = FileHandle.nullDevice
         return task
     }
 
-    init() throws {
+    init(bundleURL: URL = Bundle.main.bundleURL) throws {
         let fm = FileManager.default
-        let cli = Self.executable.resolvingSymlinksInPath()
-        guard fm.isExecutableFile(atPath: cli.path),
-              cli.path == "/opt/homebrew/Caskroom/codex/\(Self.version)/bin/codex" else { throw AssistantFailure.version }
+        let executable = bundleURL.resolvingSymlinksInPath().appending(path: "Contents/MacOS/codex-app-server")
+        guard executable.resolvingSymlinksInPath().path == executable.path,
+              (try? executable.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
+              fm.isExecutableFile(atPath: executable.path) else { throw AssistantFailure.version }
         let login = fm.homeDirectoryForCurrentUser.appending(path: ".codex/auth.json")
         guard fm.isReadableFile(atPath: login.path),
               login.resolvingSymlinksInPath() == login else { throw AssistantFailure.login }
@@ -59,8 +59,8 @@ struct CodexProcess: CodexTransport {
         try fm.createDirectory(at: work, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         do {
             try fm.createSymbolicLink(at: work.appending(path: "auth.json"), withDestinationURL: login)
-            let child = Self.restricted(cli, directory: work, login: login,
-                                        arguments: ["app-server", "--forced-login-method", "chatgpt"])
+            let child = Self.restricted(executable, directory: work, login: login,
+                                        arguments: ["--listen", "stdio://", "--forced-login-method", "chatgpt"])
             let stdin = Pipe(), stdout = Pipe()
             child.standardInput = stdin
             child.standardOutput = stdout

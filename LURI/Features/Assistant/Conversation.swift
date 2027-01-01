@@ -147,7 +147,6 @@ final class Conversation {
             case reviewing = "試作を確認中"
         }
 
-        let limit: Int
         var stage: Stage? = .analyzing
         var steps: [AgentStep] = []
         var referenceReason: String?
@@ -259,7 +258,7 @@ final class Conversation {
         let context = AssistantRequest.recentContext(messages)
         let requestID = record(instruction, role: .user, reference: attachment)
         token = requestID
-        agentActivities[requestID] = AgentActivity(limit: agent.limit)
+        agentActivities[requestID] = AgentActivity()
         task = Task { [self, weak editor] in
             defer {
                 if token == requestID {

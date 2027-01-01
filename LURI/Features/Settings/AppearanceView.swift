@@ -88,6 +88,7 @@ private enum SettingsCategory: String, CaseIterable, Identifiable {
 
 struct SettingsView: View {
     @Bindable var appearance: Appearance
+    @Binding var assistantEnabled: Bool
     @Binding var agentLimit: Int
     let onClose: () -> Void
 
@@ -196,12 +197,22 @@ struct SettingsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 Text("AI 自動現像").font(.title2.bold())
+                settingRow(title: "Codex に接続",
+                           subtitle: "オンにすると、AI現像を開いたときにモデル一覧を取得します。オフにすると実行中のAI現像を停止します。") {
+                    Toggle("Codex に接続", isOn: $assistantEnabled)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .accessibilityIdentifier("assistant-connection")
+                }
+                .background(cardBackground(isDark: isDark, base: bg), in: .rect(cornerRadius: 12))
+                .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.separator.opacity(0.5)) }
                 settingRow(title: "分析・再評価の上限", subtitle: "初回の分析を含む合計回数です。標準は\(DevelopmentAgent.defaultLimit)回で、終了は Codex が判断します。") {
                     Picker("分析・再評価の上限", selection: $agentLimit) {
                         ForEach(DevelopmentAgent.limits, id: \.self) { count in
                             Text("\(count)回").tag(count)
                         }
                     }.labelsHidden().fixedSize()
+                        .accessibilityIdentifier("assistant-review-limit")
                 }
                 .background(cardBackground(isDark: isDark, base: bg), in: .rect(cornerRadius: 12))
                 .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.separator.opacity(0.5)) }

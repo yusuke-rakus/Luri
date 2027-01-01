@@ -77,16 +77,20 @@ private func chart() -> CIImage {
 
 @Test func assistantSandbox() throws {
     let fm = FileManager.default
-    let root = fm.temporaryDirectory.resolvingSymlinksInPath().appending(path: UUID().uuidString)
+    let root = URL(filePath: "/private/tmp", directoryHint: .isDirectory).appending(path: UUID().uuidString)
     let work = root.appending(path: "work")
     try fm.createDirectory(at: work, withIntermediateDirectories: true)
     defer { try? fm.removeItem(at: root) }
     let outside = root.appending(path: "original"), inside = work.appending(path: "allowed")
+    let login = root.appending(path: "login"), linkedLogin = work.appending(path: "auth.json")
     try Data("original".utf8).write(to: outside)
     try Data("test".utf8).write(to: inside)
+    let loginFixture = Data("fake login".utf8)
+    try loginFixture.write(to: login)
+    try fm.createSymbolicLink(at: linkedLogin, withDestinationURL: login)
     func probe(_ command: String, _ url: URL) throws -> Int32 {
         let task = CodexProcess.restricted(URL(filePath: command), directory: work,
-                                          login: root.appending(path: "fake"),
+                                          login: login,
                                           arguments: command == "/bin/dd" ? ["if=/dev/null", "of=" + url.path] : [url.path])
         task.standardOutput = FileHandle.nullDevice
         try task.run()
@@ -97,12 +101,28 @@ private func chart() -> CIImage {
     #expect(try probe("/bin/cat", outside) != 0)
     #expect(try probe("/bin/dd", inside) == 0)
     #expect(try probe("/bin/dd", outside) != 0)
+    #expect(try probe("/bin/cat", linkedLogin) == 0)
+    #expect(try probe("/bin/dd", linkedLogin) != 0)
+    #expect(try Data(contentsOf: login) == loginFixture)
     #expect(try Data(contentsOf: outside) == Data("original".utf8))
+}
+
+@Test func assistantRequiresBundledAppServer() {
+    let missingBundle = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    #expect(throws: AssistantFailure.version) { try CodexProcess(bundleURL: missingBundle) }
+}
+
+private func bundledAssistant() throws -> CodexClient {
+    let app = try #require(ProcessInfo.processInfo.environment["LURI_TEST_APP"],
+                           "Run live Codex tests through mise run check.")
+    let bundleURL = URL(filePath: app, directoryHint: .isDirectory)
+    return CodexClient { try CodexProcess(bundleURL: bundleURL) }
 }
 
 @Test(.enabled(if: ProcessInfo.processInfo.environment["LURI_TEST_CODEX"] == "1"))
 func assistantLive() async throws {
-    let client = CodexClient()
+    let client = try bundledAssistant()
+    #expect(try await !client.models().isEmpty)
     let conversation = UUID()
     let state = Development(initialKelvin: nil, layers: [AdjustmentLayer()])
     var agent = DevelopmentAgent(original: state, limit: 2)
@@ -140,7 +160,7 @@ func assistantReferenceLive() async throws {
         Issue.record("Expected a public page with an image candidate")
         return
     }
-    let client = CodexClient()
+    let client = try bundledAssistant()
     let conversation = UUID()
     let state = Development(initialKelvin: nil, layers: [AdjustmentLayer()])
     var agent = DevelopmentAgent(original: state, limit: 2)
@@ -169,7 +189,7 @@ func assistantReferenceLive() async throws {
     await client.shutdown()
 }
 
-/// In-memory JSON-RPC peer. Exercise the real preflight and wire format without starting a CLI.
+/// In-memory JSON-RPC peer. Exercise the real preflight and wire format without starting the App Server.
 private final class Peer: CodexTransport {
     let directory = URL(filePath: "/mock")
     private let stream = AsyncStream<Data>.makeStream()

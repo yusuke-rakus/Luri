@@ -74,6 +74,7 @@ package actor CodexClient: AssistantClient {
     }
 
     private func connect() async throws {
+        try Task.checkCancellation()
         server = try launch()
         _ = try await call("initialize", ["clientInfo": ["name": "luri", "version": "1"],
                                            "capabilities": ["experimentalApi": true]])
@@ -124,7 +125,7 @@ package actor CodexClient: AssistantClient {
             thread = id
         } else {
             guard let server else { throw AssistantFailure.connection }
-            if QualityMetrics.enabled { print("LURI ai.cli=\(CodexProcess.version) model=\(model)") }
+            if QualityMetrics.enabled { print("LURI ai.appServer=\(CodexProcess.version) model=\(model)") }
             let result = try await call("thread/start", [
                 "cwd": server.directory.path, "model": model, "modelProvider": "openai",
                 "allowProviderModelFallback": false, "approvalPolicy": "never", "ephemeral": true,
@@ -185,6 +186,7 @@ package actor CodexClient: AssistantClient {
 
     // One reader owns the transport until its RPC sequence finishes or times out.
     private func withConnection<T: Sendable>(_ operation: () async throws -> T) async throws -> T {
+        try Task.checkCancellation()
         guard active == nil else { throw AssistantFailure.connection }
         let token = UUID()
         active = token

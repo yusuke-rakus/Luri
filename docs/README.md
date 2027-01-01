@@ -70,8 +70,8 @@ flowchart LR
         Chat <--> SQLite
         Chat --> Request[送信内容の組み立て]
         Request --> Client[Swift の AI クライアント]
-        Client <-->|stdio| CLI[ローカル Codex App Server]
-        CLI <-->|HTTPS| Model[OpenAI モデル]
+        Client <-->|stdio| AppServer[同梱の Codex App Server]
+        AppServer <-->|HTTPS| Model[OpenAI モデル]
     end
     Render -->|縮小した現像結果| Request
     Analysis -->|必要時に集計値| Request

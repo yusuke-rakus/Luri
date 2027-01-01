@@ -7,9 +7,12 @@ import Testing
 private actor DeferredReply: AssistantClient {
     private var waiting: CheckedContinuation<AssistantReply, any Error>?
     private(set) var requests: [AssistantRequest] = []
+    private(set) var modelReads = 0
+    private(set) var shutdowns = 0
     var isWaiting: Bool { waiting != nil }
     func models() -> [AssistantModel] {
-        [AssistantModel(exampleModel("example", efforts: ["low", "high"]))!]
+        modelReads += 1
+        return [AssistantModel(exampleModel("example", efforts: ["low", "high"]))!]
     }
 
     func send(_ request: AssistantRequest, conversation: UUID,
@@ -32,7 +35,58 @@ private actor DeferredReply: AssistantClient {
         waiting = nil
     }
 
-    func shutdown() { finish(.connection) }
+    func shutdown() {
+        shutdowns += 1
+        finish(.connection)
+    }
+}
+
+@Test @MainActor func assistantConnectionRequiresOptInAndStopsInFlightWork() async throws {
+    let folder = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let suite = UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let photo = folder.appending(path: "photo.jpg")
+    try makeFixture(photo, type: .jpeg)
+    let client = DeferredReply()
+    let editor = Editor(defaults: defaults, repository: EditRepository(directory: folder.appending(path: "edits")),
+                        assistant: client)
+    #expect(!editor.assistantEnabled)
+    #expect(defaults.object(forKey: "assistantEnabled") as? Bool == false)
+    editor.add([photo])
+    try await waitUntil { editor.store != nil }
+    let chat = try #require(editor.chat)
+    chat.draft = "明るく"
+    await editor.loadModels()
+    editor.send()
+    #expect(await client.modelReads == 0)
+    #expect(await client.requests.isEmpty)
+
+    editor.assistantEnabled = true
+    editor.showAssistant = true
+    #expect(defaults.persistentDomain(forName: suite)?["assistantEnabled"] as? Bool == true)
+    #expect(Editor(defaults: defaults).assistantEnabled)
+    #expect(await client.modelReads == 0)
+    await editor.loadModels()
+    editor.send()
+    try await waitUntil { await client.isWaiting }
+    editor.assistantEnabled = false
+    #expect(!editor.showAssistant)
+    #expect(defaults.persistentDomain(forName: suite)?["assistantEnabled"] as? Bool == false)
+    #expect(!chat.busy)
+    #expect(editor.resolvedInference == nil)
+    #expect(!Editor(defaults: defaults).assistantEnabled)
+    try await waitUntil { await client.shutdowns == 1 }
+    #expect(editor.store?.current.layers.count == 1)
+    #expect(chat.messages.last?.text == "停止しました。")
+    await editor.loadModels()
+    #expect(await client.modelReads == 1)
+
+    editor.assistantEnabled = true
+    await editor.loadModels()
+    #expect(editor.resolvedInference != nil)
+    #expect(await client.modelReads == 2)
 }
 
 private actor DeferredReference {
@@ -56,9 +110,13 @@ private actor DeferredReference {
     try makeFixture(photo, type: .jpeg)
     let reference = try await ReferenceLoader.file(photo)
     let fetch = DeferredReference()
+    let suite = UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
     let client = DeferredReply()
-    let editor = Editor(repository: EditRepository(directory: folder.appending(path: "settings")),
+    let editor = Editor(defaults: defaults, repository: EditRepository(directory: folder.appending(path: "settings")),
                         assistant: client, loadReference: { _, _ in await fetch.load() })
+    editor.assistantEnabled = true
     await editor.loadModels()
     editor.add([photo])
     try await waitUntil { editor.store != nil }
@@ -79,10 +137,14 @@ private actor DeferredReference {
     defer { try? FileManager.default.removeItem(at: folder) }
     let photo = folder.appending(path: "subject.jpg")
     try makeFixture(photo, type: .jpeg)
+    let suite = UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
     let client = DeferredReply()
     let database = LibraryRepository(file: folder.appending(path: "Library.sqlite"))
-    let editor = Editor(repository: EditRepository(directory: folder.appending(path: "settings")),
+    let editor = Editor(defaults: defaults, repository: EditRepository(directory: folder.appending(path: "settings")),
                         assistant: client, libraryRepository: database, loadReference: UITestAssistant.loadReference)
+    editor.assistantEnabled = true
     await editor.loadModels()
     editor.showAssistant = true
     editor.add([photo])
@@ -168,10 +230,14 @@ private actor DeferredReference {
     let a = folder.appending(path: "one.jpg"), b = folder.appending(path: "two.jpg")
     try makeFixture(a, type: .jpeg)
     try makeFixture(b, type: .jpeg)
+    let suite = UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
     let client = DeferredReply()
     let repo = EditRepository(directory: folder.appending(path: "settings"))
     let database = LibraryRepository(file: folder.appending(path: "Library.sqlite"))
-    let editor = Editor(repository: repo, assistant: client, libraryRepository: database)
+    let editor = Editor(defaults: defaults, repository: repo, assistant: client, libraryRepository: database)
+    editor.assistantEnabled = true
     await editor.loadModels()
     editor.showAssistant = true
     editor.add([a, b])
@@ -210,7 +276,7 @@ private actor DeferredReference {
     #expect(try await repo.load(store.photo)?.layers == store.current.layers)
     chat.draft = "未送信"
     let secondClient = DeferredReply()
-    let reopened = Editor(repository: repo, assistant: secondClient, libraryRepository: database)
+    let reopened = Editor(defaults: defaults, repository: repo, assistant: secondClient, libraryRepository: database)
     await reopened.loadModels()
     reopened.showAssistant = true
     await reopened.restoration?.value
@@ -281,8 +347,12 @@ private actor DeferredReference {
     defer { try? FileManager.default.removeItem(at: folder) }
     let url = folder.appending(path: "input.jpg")
     try makeFixture(url, type: .jpeg)
+    let suite = UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
     let client = DeferredReply()
-    let editor = Editor(repository: EditRepository(directory: folder.appending(path: "settings")), assistant: client)
+    let editor = Editor(defaults: defaults, repository: EditRepository(directory: folder.appending(path: "settings")), assistant: client)
+    editor.assistantEnabled = true
     await editor.loadModels()
     editor.add([url])
     try await waitUntil { editor.histogram != nil }
@@ -397,10 +467,13 @@ private actor DeferredReference {
     let client = DeferredReply()
     let repo = EditRepository(directory: dir.appending(path: "edits"))
     let editor = Editor(defaults: defaults, repository: repo, assistant: client)
+    editor.assistantEnabled = true
     await editor.loadModels()
     #expect(editor.agentLimit == 5)
-    editor.agentLimit = 3
-    #expect(Editor(defaults: defaults).agentLimit == 3)
+    defaults.set(3, forKey: "agentLimit")
+    #expect(Editor(defaults: defaults).agentLimit == 5)
+    editor.agentLimit = 20
+    #expect(Editor(defaults: defaults).agentLimit == 20)
     editor.add([file])
     try await waitUntil { editor.store != nil }
     let store = try #require(editor.store)
@@ -422,15 +495,15 @@ private actor DeferredReference {
     #expect(requests[0].jpeg != requests[1].jpeg)
     let inputs = try requests.map { try #require(JSONSerialization.jsonObject(with: Data($0.text.utf8)) as? [String: Any]) }
     #expect(inputs.allSatisfy { $0["instruction"] as? String == "空の明るさを抑えて" })
-    #expect(inputs[0]["autoDevelop"] as? [String: Int] == ["pass": 1, "limit": 3])
-    #expect(inputs[1]["autoDevelop"] as? [String: Int] == ["pass": 2, "limit": 3])
+    #expect(inputs[0]["autoDevelop"] as? [String: Int] == ["pass": 1, "limit": 20])
+    #expect(inputs[1]["autoDevelop"] as? [String: Int] == ["pass": 2, "limit": 20])
     #expect((inputs[1]["layers"] as? [[String: Double]])?.last == ["露出": -1])
     let before = try #require(inputs[0]["histogram"] as? [String: Any])
     let after = try #require(inputs[1]["histogram"] as? [String: Any])
     #expect(before["red"] as? [Int] != after["red"] as? [Int])
     let instruction = try #require(chat.messages.first)
     let activity = try #require(chat.agentActivities[instruction.id])
-    #expect(activity.stage == .reviewing && activity.limit == 3)
+    #expect(activity.stage == .reviewing)
     #expect(activity.steps.first?.adjustments.contains("露出") == true)
     await client.answer([.exposure: -0.7, .contrast: 5])
     try await waitUntil { await client.requests.count == 3 }
@@ -457,8 +530,12 @@ private actor DeferredReference {
     defer { try? FileManager.default.removeItem(at: dir) }
     let file = dir.appending(path: "photo.jpg")
     try makeFixture(file, type: .jpeg)
+    let suite = UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
     let client = DeferredReply()
-    let editor = Editor(repository: EditRepository(directory: dir.appending(path: "edits")), assistant: client)
+    let editor = Editor(defaults: defaults, repository: EditRepository(directory: dir.appending(path: "edits")), assistant: client)
+    editor.assistantEnabled = true
     await editor.loadModels()
     editor.add([file])
     try await waitUntil { editor.store != nil }
@@ -518,6 +595,7 @@ private actor DeferredReference {
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
     let editor = Editor(defaults: defaults, repository: repo, assistant: client, libraryRepository: database)
+    editor.assistantEnabled = true
     await editor.loadModels()
     editor.showAssistant = true
     editor.add([photo])
@@ -559,7 +637,7 @@ private actor DeferredReference {
     #expect(chat.id == thread && chat.draft == "再開")
     #expect(chat.messages.compactMap(\.reference) == [reference, reference])
     await editor.saves.flush()
-    let reopened = Editor(repository: repo, assistant: client, libraryRepository: database)
+    let reopened = Editor(defaults: defaults, repository: repo, assistant: client, libraryRepository: database)
     await reopened.loadModels()
     reopened.showAssistant = true
     await reopened.restoration?.value
@@ -581,17 +659,19 @@ private actor DeferredReference {
 }
 
 
-@Test func agentRequiresExplicitAcceptanceAndHonorsDefaultLimit() throws {
+@Test(arguments: [0, 5, 10, 15, 20])
+func agentRequiresExplicitAcceptanceAndHonorsLimit(requestedLimit: Int) throws {
     let state = Development(initialKelvin: nil, layers: [AdjustmentLayer()])
-    var agent = DevelopmentAgent(original: state, limit: 0)
+    var agent = DevelopmentAgent(original: state, limit: requestedLimit)
     let trial = AssistantReply(kind: .edit, message: "明るくして確認します", changes: [.exposure: 0.3])
     let accept = AssistantReply(kind: .accept, message: "確認済み", changes: [:])
-    #expect(agent.limit == 5)
+    let expectedLimit = requestedLimit == 0 ? 5 : requestedLimit
+    #expect(agent.limit == expectedLimit)
     #expect(throws: AssistantFailure.invalid) { try agent.evaluate(accept) }
     let finish = AssistantReply(kind: .explanation, message: "変更不要", changes: [:])
     #expect(try agent.evaluate(finish)?.isEmpty == true)
     #expect(agent.pass == 1)
-    for pass in 2...5 {
+    for pass in 2...expectedLimit {
         #expect(try agent.evaluate(trial) == nil)
         #expect(agent.pass == pass)
     }

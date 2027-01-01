@@ -7,7 +7,7 @@ trap 'exit 143' TERM
 
 snapshot() {
   local path paths=()
-  for path in LURI Resources Package.swift scripts/{bundle.sh,main.swift,icon.swift}; do
+  for path in LURI Resources Package.swift scripts/{bundle.sh,bundle-codex.sh,main.swift,icon.swift}; do
     if [[ -e "$path" ]]; then paths+=("$path"); fi
   done
   if ((${#paths[@]})); then

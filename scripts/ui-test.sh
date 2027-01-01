@@ -19,11 +19,13 @@ trap collect_results EXIT
 sips -s format jpeg Resources/LURIIcon.png --out "$run/sample.jpg" >/dev/null
 sips -z 2048 2048 "$run/sample.jpg" --out "$run/zoom.jpg" >/dev/null
 cp "$run/sample.jpg" "$run/assistant.jpg"
+cp "$run/sample.jpg" "$run/assistant-connection.jpg"
 cp "$run/sample.jpg" "$run/reference-chat.jpg"
 mkdir "$run/History Photos"
 cp "$run/zoom.jpg" "$run/History Photos/a.jpg"
 cp "$run/zoom.jpg" "$run/History Photos/b.jpg"
 export TEST_RUNNER_LURI_UI_DIR="$run"
+export TEST_RUNNER_LURI_UI_LIVE_CODEX="${LURI_UI_LIVE_CODEX:-0}"
 xcodebuild test -project UITests/LURIUITests.xcodeproj -scheme LURIUITests \
     -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath .build/ui-tests/DerivedData \
     -resultBundlePath "$run/Results.xcresult" -parallel-testing-enabled NO "$@"

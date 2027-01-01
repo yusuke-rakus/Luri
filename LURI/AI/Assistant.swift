@@ -22,9 +22,9 @@ package enum AssistantFailure: Error, LocalizedError {
         switch self {
         case .reviewLimit: "再評価の上限に達しました。確認済みの補正が採用されなかったため、編集は適用していません。"
         case .selection: "モデルか推論強度が利用できません。選び直してください。"
-        case .version: "Homebrew 版 Codex 0.180.0 が必要です。"
+        case .version: "同梱の Codex App Server が見つかりません。AI 対応の LURI をビルドし直してください。"
         case .isolation: "Codex の隔離を確認できません。AI の利用を停止しました。"
-        case .login: "ターミナルで codex login を実行し、ChatGPT にログインしてください。"
+        case .login: "利用できる Codex の ChatGPT ログインがありません。Codex 側でログインを確認してください。"
         case .unavailable: "画像に対応するモデルがありません。"
         case .limit: "Codex の利用上限に達しました。時間をおいてお試しください。"
         case .timeout: "Codex の応答がタイムアウトしました。"
