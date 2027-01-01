@@ -152,6 +152,10 @@ package final class EditorStore {
                 layers[i].style = .init()
                 layers[i].curves = [:]
             }
+        case .resetCategory(let id, let keys):
+            guard let i = index(id, requireEnabled: true) else { return false }
+            if keys.contains(.lut) { layers[i].cube = nil }
+            for key in keys { layers[i].values[key] = nil }
         case .curve(let id, let channel, let points):
             guard let i = index(id, requireEnabled: true),
                   CurvePoint.valid(points) else { return false }

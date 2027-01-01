@@ -28,6 +28,7 @@ struct CurveEditor: View {
             ForEach(CurveChannel.allCases, id: \.self) { Text($0.rawValue).tag($0) }
         }
         .labelsHidden().pickerStyle(.segmented)
+        .onChange(of: points.isEmpty) { if points.isEmpty { selected = nil } }
         .onChange(of: channel) { selected = nil }
 
         GeometryReader { proxy in
