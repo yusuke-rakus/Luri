@@ -39,6 +39,30 @@ import Testing
     #expect(store.index == 0 && !store.current.adjusted)
 }
 
+@Test @MainActor func resetCategoryPreservesOtherEditsAndRestoresInheritedTemperature() {
+    let store = EditorStore(photo: Photo(URL(fileURLWithPath: "/a")), initialKelvin: 5100)
+    store.apply(.set(store.selected, .temperature, 5200, .kelvin))
+    store.apply(.add)
+    let id = store.selected
+    store.apply(.set(id, .exposure, 0.5, .ev))
+    store.apply(.set(id, .temperature, 6000, .kelvin))
+    store.apply(.set(id, .saturation, 30, .relative))
+    let before = store.current.layers
+    let reset = Edit.resetCategory(id, [.temperature, .saturation])
+    #expect(store.apply(reset))
+    #expect(store.current.layers[0] == before[0])
+    #expect(store.current.layers[1].values == [.exposure: 0.5])
+    #expect(store.current.value(.temperature, at: 1) == 5200)
+    #expect(!store.apply(reset))
+    store.undo()
+    #expect(store.current.layers == before)
+    store.redo()
+    #expect(store.current.layers[1].values == [.exposure: 0.5])
+    store.undo()
+    store.apply(.toggle(id))
+    #expect(!store.apply(reset))
+}
+
 @Test @MainActor func dragCommit() {
     let store = EditorStore(photo: Photo(URL(fileURLWithPath: "/a")), initialKelvin: nil)
     let id = store.selected

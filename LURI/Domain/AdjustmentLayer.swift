@@ -316,6 +316,7 @@ package enum Edit: Sendable {
     case add, delete(UUID), move(UUID, Int), toggle(UUID)
     case set(UUID, Adjustment, Double, Adjustment.Unit)
     case reset(UUID, Adjustment?)
+    case resetCategory(UUID, [Adjustment])
 }
 
 package struct Development: Equatable, Sendable {

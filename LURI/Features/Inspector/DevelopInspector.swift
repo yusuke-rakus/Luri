@@ -106,7 +106,7 @@ struct DevelopInspector: View {
             adjustments("質感", [.texture, .clarity, .dehaze, .structure, .softness], store, $detail)
         }
         adjustmentSection("色調・トーン") {
-            adjustments("トーンカーブ", Adjustment.regions, store, $curves, extraEdit: !layer.curves.isEmpty) {
+            adjustments("トーンカーブ", Adjustment.regions, store, $curves, extraEdit: !layer.curves.isEmpty, reset: .resetCurves(layer.id)) {
                 CurveEditor(editor: editor, store: store)
             }
             adjustments("カラーミキサー", mixerComponent.keys, store, $mixer, categoryKeys: MixerComponent.allCases.flatMap(\.keys)) {
@@ -214,10 +214,11 @@ struct DevelopInspector: View {
     }
 
     private func adjustments<Header: View>(_ title: String, _ keys: [Adjustment], _ store: EditorStore,
-                             _ expanded: Binding<Bool>, categoryKeys: [Adjustment]? = nil, extraEdit: Bool = false,
+                             _ expanded: Binding<Bool>, categoryKeys: [Adjustment]? = nil, extraEdit: Bool = false, reset: Edit? = nil,
                              @ViewBuilder header: @escaping () -> Header = { EmptyView() }) -> some View {
         let layer = store.current.layers[store.index]
-        let edited = extraEdit || (categoryKeys ?? keys).contains { layer.values[$0] != nil }
+        let allKeys = categoryKeys ?? keys
+        let edited = extraEdit || allKeys.contains { layer.values[$0] != nil }
         let showDot = edited && !expanded.wrappedValue
         return DisclosureGroup(isExpanded: expanded) {
             VStack(spacing: 9) {
@@ -230,22 +231,34 @@ struct DevelopInspector: View {
             .disabled(!store.current.layers[store.index].enabled)
             .padding(.top, 6)
         } label: {
-            Button {
-                withAnimation { expanded.wrappedValue.toggle() }
-            } label: {
-                HStack(spacing: 6) {
-                    Text(title).fontWeight(.semibold)
-                    if showDot {
-                        Circle().fill(appearance.accentColor(for: colorScheme).opacity(0.7))
-                            .frame(width: 4, height: 4)
-                            .accessibilityHidden(true)
+            HStack(spacing: 4) {
+                Button {
+                    withAnimation { expanded.wrappedValue.toggle() }
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(title).fontWeight(.semibold)
+                        if showDot {
+                            Circle().fill(appearance.accentColor(for: colorScheme).opacity(0.7))
+                                .frame(width: 4, height: 4)
+                                .accessibilityHidden(true)
+                        }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                .accessibilityIdentifier("category-" + title)
+                .accessibilityLabel(showDot ? title + "、編集済み" : title)
+                if edited {
+                    Button(title + "をリセット", systemImage: "arrow.counterclockwise") {
+                        editor.edit(reset ?? .resetCategory(layer.id, allKeys))
+                    }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(IconButtonStyle())
+                    .help(title + "をリセット")
+                    .disabled(!layer.enabled)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-            }.buttonStyle(.plain)
-            .accessibilityIdentifier("category-" + title)
-            .accessibilityLabel(showDot ? title + "、編集済み" : title)
+            }
+            .frame(minHeight: 24)
         }
     }
 }
